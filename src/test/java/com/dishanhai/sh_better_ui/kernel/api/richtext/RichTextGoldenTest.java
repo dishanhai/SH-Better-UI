@@ -32,25 +32,25 @@ class RichTextGoldenTest {
         var document = RichDocumentCodec.decode(FIXTURE, PASSIVE);
         var wide = RichTextLayout.layout(document, 96, FONT);
         assertEquals("""
-                96x25
-                0/10/12 golden:lead@0(0,2,8,10)[A漢] golden:media@0(8,0,20,10)[] golden:meter@0(28,4,18,6)[]
-                15/23/10 golden:tail@0(0,15,24,10)[é 👩‍💻]
+                96x23
+                0/8/10 golden:lead@0(0,0,8,10)[A漢] golden:media@0(8,0,20,10)[] golden:meter@0(28,2,18,6)[]
+                13/21/10 golden:tail@0(0,13,24,10)[é 👩‍💻]
                 """, signature(wide));
         assertEquals("golden:media", wide.hitTest(8, 9.99).orElseThrow().node().id().toString());
-        assertEquals("golden:meter", wide.hitTest(28, 4).orElseThrow().node().id().toString());
+        assertEquals("golden:meter", wide.hitTest(28, 2).orElseThrow().node().id().toString());
         assertTrue(wide.hitTest(20, 10).isEmpty());
-        assertTrue(wide.visibleLines(12, 15).isEmpty());
+        assertTrue(wide.visibleLines(10, 13).isEmpty());
 
         var narrow = RichTextLayout.layout(document, 24, FONT);
         assertEquals("""
-                24x45
+                24x43
                 0/8/10 golden:lead@0(0,0,8,10)[A漢]
-                10/20/12 golden:media@0(0,10,20,10)[]
-                22/30/10 golden:meter@0(0,24,18,6)[]
-                35/43/10 golden:tail@0(0,35,24,10)[é 👩‍💻]
+                10/18/10 golden:media@0(0,10,20,10)[]
+                20/28/10 golden:meter@0(0,22,18,6)[]
+                33/41/10 golden:tail@0(0,33,24,10)[é 👩‍💻]
                 """, signature(narrow));
         assertTrue(narrow.hitTest(24, 40).isEmpty());
-        assertEquals(narrow.lines().subList(1, 3), narrow.visibleLines(10, 32));
+        assertEquals(narrow.lines().subList(1, 3), narrow.visibleLines(10, 30));
     }
 
     private static String signature(RichLayoutSnapshot snapshot) {

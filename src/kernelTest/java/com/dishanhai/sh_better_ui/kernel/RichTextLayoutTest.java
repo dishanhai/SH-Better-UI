@@ -31,29 +31,45 @@ class RichTextLayoutTest {
         @Override public int width(String text) { return text.codePointCount(0, text.length()) * 4; }
     };
 
-    @Test void mixedLineUsesFontBaselineAndDeclaredAspect() {
+    @Test void mixedLineCentersImageAndPreservesFontBaselineAndDeclaredAspect() {
         var icon = image(64, 32);
         var snapshot = RichTextLayout.layout(new RichDocument(List.of(run("left", "A"), icon,
                 run("right", "B"))), 80, FONT);
         var line = snapshot.lines().get(0);
         assertEquals(1, snapshot.lines().size());
-        assertEquals(10, line.baseline());
-        assertEquals(12, snapshot.height());
-        assertEquals(List.of(new Rect(0, 2, 4, 10), new Rect(4, 0, 20, 10), new Rect(24, 2, 4, 10)),
+        assertEquals(8, line.baseline());
+        assertEquals(10, snapshot.height());
+        assertEquals(List.of(new Rect(0, 0, 4, 10), new Rect(4, 0, 20, 10), new Rect(24, 0, 4, 10)),
                 line.fragments().stream().map(Fragment::bounds).toList());
         assertSame(icon, snapshot.hitTest(4, 0).orElseThrow().node());
-        assertEquals(id("right"), snapshot.hitTest(24, 2).orElseThrow().node().id());
-        assertTrue(snapshot.hitTest(24, 1).isEmpty());
-        assertTrue(snapshot.hitTest(28, 2).isEmpty());
+        assertEquals(id("right"), snapshot.hitTest(24, 0).orElseThrow().node().id());
+        assertTrue(snapshot.hitTest(24, 10).isEmpty());
+        assertTrue(snapshot.hitTest(28, 0).isEmpty());
+    }
+
+    @Test void leadingIconStaysCenteredOnTheFirstLineWhenChineseTextWraps() {
+        var dossierFont = new RichTextLayout.FontMetrics() {
+            @Override public int ascent() { return 7; }
+            @Override public int descent() { return 3; }
+            @Override public int width(String text) { return text.codePointCount(0, text.length()) * 9; }
+        };
+        var icon = image(12, 9);
+        var document = new RichDocument(List.of(icon, run("dossier", "恒星物质")));
+        var snapshot = RichTextLayout.layout(document, 31, dossierFont);
+        assertEquals(List.of(List.of("", "恒星"), List.of("物质")), textLines(snapshot));
+        assertEquals(List.of(new Rect(0, 0, 13, 10), new Rect(13, 0, 18, 10)),
+                snapshot.lines().get(0).fragments().stream().map(Fragment::bounds).toList());
+        assertEquals(10, snapshot.lines().get(1).y());
+        assertEquals(20, snapshot.height());
     }
 
     @Test void wrapsWordsAndKeepsOversizedImageInsideTheViewport() {
         var snapshot = RichTextLayout.layout(new RichDocument(List.of(run("words", "ab cd"),
                 image(128, 16))), 16, FONT);
         assertEquals(List.of(List.of("ab"), List.of("cd"), List.of("")), textLines(snapshot));
-        assertEquals(new Rect(0, 26, 16, 2), snapshot.lines().get(2).fragments().get(0).bounds());
+        assertEquals(new Rect(0, 24, 16, 2), snapshot.lines().get(2).fragments().get(0).bounds());
         assertEquals(30, snapshot.height());
-        assertTrue(snapshot.hitTest(16, 26).isEmpty());
+        assertTrue(snapshot.hitTest(16, 24).isEmpty());
     }
 
     @Test void forcedBreakDoesNotSplitAnEmojiClusterOrEraseHardBreaks() {

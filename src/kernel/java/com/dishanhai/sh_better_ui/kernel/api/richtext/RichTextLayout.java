@@ -172,14 +172,22 @@ public final class RichTextLayout {
             }
             int lineAscent = ascent;
             for (var fragment : pending) {
-                if (!(fragment.node() instanceof TextRun)) lineAscent = Math.max(lineAscent, fragment.height());
+                if (fragment.node() instanceof RichObjectNode || fragment.node() instanceof RichExtensionNode) {
+                    lineAscent = Math.max(lineAscent, fragment.height());
+                }
             }
             int baseline = Math.addExact(y, lineAscent);
             int height = Math.addExact(lineAscent, descent);
+            int textTop = baseline - ascent;
             var fragments = new ArrayList<Fragment>(pending.size());
             int x = 0;
             for (var fragment : pending) {
-                int top = baseline - (fragment.node() instanceof TextRun ? ascent : fragment.height());
+                int top = textTop;
+                if (fragment.node() instanceof ImageNode) {
+                    top += (fontHeight - fragment.height()) / 2;
+                } else if (!(fragment.node() instanceof TextRun)) {
+                    top = baseline - fragment.height();
+                }
                 fragments.add(new Fragment(fragment.node(), fragment.text(), new Rect(x, top, fragment.width(), fragment.height()),
                         fragment.textOffset()));
                 x = Math.addExact(x, fragment.width());
