@@ -372,6 +372,16 @@ mob	生物
 mod	模組
 monitor	監控
 mouse	滑鼠
+mouse_back	滑鼠上一頁側鍵
+mouse_double_click	滑鼠左鍵連按兩下
+mouse_drag	滑鼠拖曳
+mouse_forward	滑鼠下一頁側鍵
+mouse_left	滑鼠左鍵
+mouse_middle	滑鼠中鍵
+mouse_right	滑鼠右鍵
+mouse_scroll_down	滑鼠向下捲動
+mouse_scroll_up	滑鼠向上捲動
+mouse_wheel	滑鼠滾輪
 move	移動
 mspt	伺服器每刻耗時（MSPT）
 music	音樂

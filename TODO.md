@@ -1,6 +1,11 @@
 <!-- Author: dishanhai -->
 # 待辦
 
+## UUK Rust 迁移验收
+
+- [ ] 更新旧版全流程 `KernelClientSmoke` 的显示设置步骤，将配置事务排入 `STATE_MUTATION`，再复验后半段的资源重载、进世界、HUD 与退出世界。Forge 1.20.1、NeoForge 1.21.1 的独立核心客户端夹具已通过输入、重挂载、GPU 裁剪、设置还原与引擎关闭检查。
+- [ ] 核对工作区 16 px 的 `mouse_double_click.png` 顶边。两套旧版平台的普通测试均在 `NetworkIconTest.assertTransparentBorder` 读到 alpha 9，预期为 0。
+
 ## Skija 一键补库
 
 - [x] Forge 1.20.1 和 NeoForge 26.1.2 的 Windows 隔离客户端已复验 FFmpeg 缺失时的主菜单点击、下载失败后进入世界、重试安装和主菜单继续可用。NeoForge 26.1.2 已复验重新启动后加载伴生包。
