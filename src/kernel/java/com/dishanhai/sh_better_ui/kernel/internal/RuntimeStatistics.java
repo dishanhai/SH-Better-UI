@@ -3,7 +3,6 @@ package com.dishanhai.sh_better_ui.kernel.internal;
 import com.dishanhai.sh_better_ui.kernel.api.*;
 
 import java.lang.reflect.Method;
-import java.util.Arrays;
 import java.util.EnumMap;
 import java.util.Objects;
 
@@ -98,11 +97,10 @@ final class RuntimeStatistics {
     private synchronized RuntimeMetrics.Snapshot snapshot() {
         var measurements = new EnumMap<RuntimeMetrics.Category, RuntimeMetrics.Measurement>(RuntimeMetrics.Category.class);
         counters.forEach((category, counter) -> {
-            var sorted = Arrays.copyOf(counter.window, counter.size);
-            Arrays.sort(sorted);
+            int[] percentiles = counter.percentiles();
             measurements.put(category, new RuntimeMetrics.Measurement(counter.operations, counter.samples,
-                    counter.failures, counter.totalNanos, counter.maximumNanos, percentile(sorted, 0.50),
-                    percentile(sorted, 0.95), percentile(sorted, 0.99), counter.allocationSamples,
+                    counter.failures, counter.totalNanos, counter.maximumNanos, RustKernel.getLong(percentiles, 0),
+                    RustKernel.getLong(percentiles, 2), RustKernel.getLong(percentiles, 4), counter.allocationSamples,
                     counter.allocationSamples == 0 ? -1 : counter.allocatedBytes));
         });
         return new RuntimeMetrics.Snapshot(configuration, generation, allocations != null && allocations.supported,
@@ -121,10 +119,6 @@ final class RuntimeStatistics {
 
     private void assertOwner() {
         if (Thread.currentThread() != owner) throw new IllegalStateException("Runtime metrics require the UI thread");
-    }
-
-    private static long percentile(long[] sorted, double percentile) {
-        return sorted.length == 0 ? 0 : sorted[(int) Math.ceil(sorted.length * percentile) - 1];
     }
 
     private static long add(long left, long right) { return Long.MAX_VALUE - left < right ? Long.MAX_VALUE : left + right; }
@@ -161,6 +155,7 @@ final class RuntimeStatistics {
     }
 
     private static final class Counter {
+        private static final int[] EMPTY_PERCENTILES = new int[6];
         final long[] window;
         int cursor;
         int size;
@@ -173,6 +168,14 @@ final class RuntimeStatistics {
         long allocatedBytes;
 
         Counter(int size) { window = new long[size]; }
+
+        int[] percentiles() {
+            if (size == 0) return EMPTY_PERCENTILES;
+            int[] words = new int[6 + 2 * size];
+            for (int i = 0; i < size; i++) RustKernel.putLong(words, 6 + 2 * i, window[i]);
+            RustKernel.buffer("uuk_metrics_percentiles", words);
+            return words;
+        }
     }
 
     private static final class AllocationReader {

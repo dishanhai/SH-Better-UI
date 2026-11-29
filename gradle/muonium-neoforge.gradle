@@ -105,5 +105,5 @@ tasks.named('classes') {
 tasks.withType(JavaCompile).configureEach { dependsOn flattenMuoniumLibraries }
 tasks.named('jar') { exclude 'io/github/humbleui/**/*.class' }
 
-ext.skijaReleaseArchive = tasks.named('jar', Jar).flatMap { it.archiveFile }
+ext.shbuiReleaseArchive = tasks.named('jar', Jar).flatMap { it.archiveFile }
 apply from: '../gradle/skija-release.gradle'

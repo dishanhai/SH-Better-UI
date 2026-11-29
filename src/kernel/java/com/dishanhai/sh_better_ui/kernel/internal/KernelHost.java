@@ -392,40 +392,18 @@ final class KernelHost implements AutoCloseable {
     private void stopAffected(UiId id, boolean failed) {
         releasing = true;
         try {
-            var removed = new LinkedHashSet<UiId>();
-            removed.add(id);
-            boolean changed;
-            do {
-                changed = false;
-                var remaining = capabilities.excluding(removed);
-                for (var module : running.values()) {
-                    if (removed.contains(module.id())) continue;
-                    var descriptor = module.descriptor();
-                    boolean missingModule = descriptor.dependencies().entrySet().stream().anyMatch(entry ->
-                            entry.getValue().required() && removed.contains(entry.getKey()));
-                    boolean missingCapability = descriptor.requiredCapabilities().entrySet().stream().anyMatch(entry ->
-                            remaining.select(entry.getKey(), entry.getValue(), provider -> {
-                                var candidate = running.get(provider);
-                                return candidate != null && !provider.equals(module.id())
-                                        && candidate.descriptor().initializationPhase()
-                                        .compareTo(descriptor.initializationPhase()) <= 0;
-                            }) == null);
-                    if (missingModule || missingCapability) {
-                        removed.add(module.id());
-                        changed = true;
-                        lifecycle.diagnostic(module.id() + " stopped after losing required dependencies of " + id);
-                    }
-                }
-            } while (changed);
+            var removed = DependencyGraph.stopOrder(id, List.copyOf(running.values()), capabilities.excluding(Set.of()));
+            for (int i = 1; i < removed.size(); i++) {
+                lifecycle.diagnostic(removed.get(i) + " stopped after losing required dependencies of " + id);
+            }
             for (UiId module : removed) {
                 scopes.beginClose(mounted.get(module).scope);
                 running.remove(module);
                 registry.remove(module);
             }
             published = capture(running.keySet());
-            var reverse = new ArrayList<>(removed);
-            for (int i = reverse.size() - 1; i >= 0; i--) {
-                UiId module = reverse.get(i);
+            for (int i = removed.size() - 1; i >= 0; i--) {
+                UiId module = removed.get(i);
                 stop(mounted.remove(module), failed && module.equals(id));
             }
         } finally {

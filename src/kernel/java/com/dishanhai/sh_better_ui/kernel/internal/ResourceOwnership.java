@@ -19,8 +19,6 @@ import static com.dishanhai.sh_better_ui.kernel.api.OwnershipLease.Status.*;
 
 /** One owner-thread authority for legacy claims and scoped leases. */
 final class ResourceOwnership {
-    private static final int QUEUE_LIMIT = 16;
-    private static final int SHARED_LIMIT = 64;
     private static final Comparator<Lease> WAIT_ORDER = Comparator.<Lease>comparingInt(Lease::priority).reversed()
             .thenComparingLong(lease -> lease.sequence);
 
@@ -105,44 +103,18 @@ final class ResourceOwnership {
         var slot = slots.computeIfAbsent(key, Slot::new);
         var issuer = access == null ? target : access.requireIssuer();
         var current = slot.active.isEmpty() ? null : slot.active.iterator().next();
-        if (current != null && policy == ConflictPolicy.RETARGET) {
-            if (current.issuer != issuer || current.target != target
-                    || !ConflictResolver.canReplace(current.priority, request.priority(), true)) {
-                throw new IllegalStateException("Only the active animation owner can retarget " + claim);
-            }
+        if (current != null && current.issuer != issuer && policy == ConflictPolicy.REPLACE) {
+            if (access == null) throw new SecurityException("UI resource replacement requires a module context");
+            access.require(UIPermission.MODIFY_FOREIGN_SCOPE, current.target);
+        }
+        var admission = ConflictResolver.admit(claim, policy, slot.active.size(), slot.waiting.size(),
+                current == null ? 0 : current.priority, request.priority(), current != null && current.issuer == issuer,
+                current != null && current.target == target, policy == ConflictPolicy.COEXIST
+                        && slot.active.stream().allMatch(lease -> lease.policy == ConflictPolicy.COEXIST));
+        if (admission == ConflictResolver.Admission.RENEW) {
             current.priority = request.priority();
             current.renew(now, request.lifetimeNanos());
             return current;
-        }
-
-        boolean queued = current != null && policy == ConflictPolicy.QUEUE;
-        if (current != null) {
-            switch (policy) {
-                case REJECT, RETARGET, MERGE -> throw new IllegalStateException("UI resource is held: " + claim);
-                case QUEUE -> {
-                    if (slot.waiting.size() >= QUEUE_LIMIT) {
-                        throw new IllegalStateException("UI resource wait queue is full: " + claim);
-                    }
-                }
-                case COEXIST -> {
-                    if (slot.active.size() >= SHARED_LIMIT
-                            || slot.active.stream().anyMatch(lease -> lease.policy != ConflictPolicy.COEXIST)) {
-                        throw new IllegalStateException("UI resource has no shared slot: " + claim);
-                    }
-                }
-                case REPLACE -> {
-                    if (current.issuer != issuer) {
-                        if (access == null) {
-                            throw new SecurityException("UI resource replacement requires a module context");
-                        }
-                        access.require(UIPermission.MODIFY_FOREIGN_SCOPE, current.target);
-                    }
-                    if (slot.active.size() != 1
-                            || !ConflictResolver.canReplace(current.priority, request.priority(), current.issuer == issuer)) {
-                        throw new IllegalStateException("UI resource replacement lost priority: " + claim);
-                    }
-                }
-            }
         }
 
         var lease = new Lease(slot, access, issuer, target, request, release, legacy, extra, ++sequence, now);
@@ -165,9 +137,9 @@ final class ResourceOwnership {
             byIssuer.computeIfAbsent(access, ignored -> new LinkedHashSet<>()).add(lease);
         }
         lease.renew(now, request.lifetimeNanos());
-        if (queued) {
+        if (admission == ConflictResolver.Admission.QUEUE) {
             slot.waiting.add(lease);
-        } else if (current != null && policy == ConflictPolicy.REPLACE) {
+        } else if (admission == ConflictResolver.Admission.REPLACE) {
             slot.busy = true;
             try {
                 drop(current);

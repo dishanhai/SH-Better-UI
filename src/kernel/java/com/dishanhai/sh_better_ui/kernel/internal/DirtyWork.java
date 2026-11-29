@@ -8,9 +8,7 @@ import com.dishanhai.sh_better_ui.kernel.api.UIInvalidation;
 
 import java.util.ArrayDeque;
 import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.EnumMap;
-import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -21,6 +19,8 @@ import java.util.function.Consumer;
 /** Coalesces work by live node generation. Each flag is processed at most once per node per frame. */
 final class DirtyWork {
     private static final int MAX_PER_FLAG = 4096;
+    private static final UIDirtyFlag[] FLAGS = UIDirtyFlag.values();
+    private static final int[] PROPAGATION = propagationPlans();
     private final ScopeLifecycle scopes;
     private final Consumer<String> diagnostics;
     private final Map<UIDirtyFlag, Lane> lanes = new EnumMap<>(UIDirtyFlag.class);
@@ -57,21 +57,23 @@ final class DirtyWork {
         if (flags.isEmpty()) {
             return;
         }
-        var work = EnumSet.copyOf(flags);
-        if (work.contains(UIDirtyFlag.LAYOUT)) {
-            work.add(UIDirtyFlag.TRANSFORM);
-        }
-        if (work.contains(UIDirtyFlag.TRANSFORM)) {
-            work.add(UIDirtyFlag.HIT_TEST);
+        int mask = 0;
+        for (UIDirtyFlag flag : flags) mask |= 1 << flag.ordinal();
+        int plan = PROPAGATION[mask];
+        if ((plan & (1 << UIDirtyFlag.TRANSFORM.ordinal())) != 0) {
             paintSubtree(node);
-            work.add(UIDirtyFlag.PAINT);
         }
-        for (UIDirtyFlag flag : work) {
-            switch (flag) {
-                case MEASURE, PAINT, ACCESSIBILITY -> propagateUp(node, flag);
-                case STYLE, LAYOUT, TRANSFORM, HIT_TEST -> propagateDown(node, flag);
-            }
+        for (UIDirtyFlag flag : FLAGS) {
+            int bit = 1 << flag.ordinal();
+            if ((plan & bit) != 0) propagateDown(node, flag);
+            if (((plan >>> 8) & bit) != 0) propagateUp(node, flag);
         }
+    }
+
+    private static int[] propagationPlans() {
+        int[] plans = new int[1 << FLAGS.length];
+        RustKernel.buffer("uuk_dirty_plans", plans);
+        return plans;
     }
 
     void boundaries(ScopeHandle handle, Set<UIDirtyFlag> flags) {
@@ -104,22 +106,34 @@ final class DirtyWork {
                 available.add(node);
             }
         }
-        var depth = Comparator.comparingInt(ScopeLifecycle.Scope::depth);
-        if (flag == UIDirtyFlag.MEASURE || flag == UIDirtyFlag.ACCESSIBILITY) {
-            depth = depth.reversed();
-        }
-        available.sort(depth.thenComparingLong(ScopeLifecycle.Scope::generation));
-        int count = Math.min(available.size(), MAX_PER_FLAG - lane.used);
-        var result = List.copyOf(available.subList(0, count));
+        var result = select(flag, available, MAX_PER_FLAG - lane.used);
         lane.pending.removeAll(result);
         lane.drained.addAll(result);
-        lane.used += count;
+        lane.used += result.size();
         if (!lane.pending.isEmpty() && !lane.reported) {
             lane.reported = true;
             diagnostics.accept("Deferred " + flag + " work for " + lane.pending.iterator().next().id()
                     + " after reaching its frame limit");
         }
         return result;
+    }
+
+    private static List<ScopeLifecycle.Scope> select(UIDirtyFlag flag, List<ScopeLifecycle.Scope> nodes, int remaining) {
+        if (remaining == 0 || nodes.isEmpty()) return List.of();
+        if (nodes.size() == 1) return List.of(nodes.get(0));
+        int[] words = new int[2 + 4 * nodes.size()];
+        words[0] = flag.ordinal();
+        words[1] = remaining;
+        for (int i = 0, row = 2; i < nodes.size(); i++, row += 4) {
+            var node = nodes.get(i);
+            words[row] = i;
+            words[row + 1] = node.depth();
+            RustKernel.putLong(words, row + 2, node.generation());
+        }
+        int count = RustKernel.buffer("uuk_dirty_order", words);
+        var ordered = new ArrayList<ScopeLifecycle.Scope>(count);
+        for (int i = 0; i < count; i++) ordered.add(nodes.get(words[2 + 4 * i]));
+        return List.copyOf(ordered);
     }
 
     void remove(ScopeLifecycle.Scope node) {

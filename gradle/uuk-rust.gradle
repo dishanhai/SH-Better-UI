@@ -1,0 +1,90 @@
+// Author: dishanhai
+def crate = new File(sourceRoot, 'native/uuk')
+def target = layout.buildDirectory.dir('cargo/uuk')
+def wasm = target.map { it.file('wasm32-unknown-unknown/release/uuk_core.wasm') }
+def cargoHome = providers.environmentVariable('CARGO_HOME').orElse(new File(System.getProperty('user.home'), '.cargo').path)
+def cargoExecutable = providers.environmentVariable('CARGO').orElse(cargoHome.map { home ->
+    def rustupCargo = new File(home, System.getProperty('os.name').startsWith('Windows') ? 'bin/cargo.exe' : 'bin/cargo')
+    rustupCargo.isFile() ? rustupCargo.absolutePath : 'cargo'
+})
+def rust = tasks.register('buildUukWasm', Exec) {
+    workingDir crate
+    inputs.files(new File(crate, 'Cargo.toml'), new File(crate, 'Cargo.lock'), fileTree(new File(crate, 'src')))
+    outputs.file(wasm)
+    // Cargo fingerprints rustc, target settings and flags. An unchanged wasm keeps the JVM AOT task up-to-date.
+    outputs.upToDateWhen { false }
+    commandLine cargoExecutable.get(), 'build', '--locked', '--release', '--target', 'wasm32-unknown-unknown',
+            '--target-dir', target.get().asFile
+}
+
+def chicoryVersion = '1.7.5'
+def chicoryModules = ['runtime', 'wasm']
+ext.uukNestedJars = chicoryModules.collect { "META-INF/jarjar/${it}-${chicoryVersion}.jar".toString() }
+def runtime = configurations.create('uukWasmRuntime') { canBeConsumed = false }
+def compiler = configurations.create('uukWasmCompiler') { canBeConsumed = false }
+dependencies.add(runtime.name, "com.dylibso.chicory:runtime:${chicoryVersion}")
+dependencies.add(compiler.name, "com.dylibso.chicory:build-time-compiler:${chicoryVersion}")
+configurations.implementation.extendsFrom(runtime)
+if (plugins.hasPlugin('net.minecraftforge.gradle')) {
+    configurations.minecraftLibrary.extendsFrom(runtime)
+} else if (project.minecraft_version == '1.21.1') {
+    configurations.additionalRuntimeClasspath.extendsFrom(runtime)
+}
+// JarJar only embeds explicitly declared artifacts, including dependencies of the runtime.
+chicoryModules.each { module ->
+    if (plugins.hasPlugin('net.minecraftforge.gradle')) {
+        dependencies.add('jarJar', "com.dylibso.chicory:${module}:[${chicoryVersion}]") {
+            project.jarJar.pin(it, chicoryVersion)
+        }
+    } else {
+        dependencies.add('jarJar', "com.dylibso.chicory:${module}:${chicoryVersion}") {
+            version { strictly "[${chicoryVersion}]" }
+        }
+    }
+}
+
+def generated = layout.buildDirectory.dir('generated/uuk-wasm/classes')
+def generatorSource = new File(sourceRoot, 'gradle/CompileUukWasm.java')
+def generate = tasks.register('compileUukWasm', JavaExec) {
+    dependsOn rust
+    inputs.file(wasm)
+    inputs.file(generatorSource)
+    outputs.dir(generated)
+    classpath = compiler
+    javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(17) }
+    mainClass.set(generatorSource.absolutePath)
+    args wasm.get().asFile.absolutePath, generated.get().asFile.absolutePath
+    // Helper classes can disappear when a Rust function or table is removed.
+    doFirst { project.delete(generated.get().asFile) }
+}
+def kernel = sourceSets.kernel
+def machineClasses = files(generated).builtBy(generate)
+kernel.compileClasspath += runtime + machineClasses
+kernel.output.classesDirs.from(machineClasses)
+def wasmResource = 'com/dishanhai/sh_better_ui/kernel/internal'
+tasks.named(kernel.processResourcesTaskName) {
+    dependsOn rust
+    from(wasm) { into wasmResource }
+}
+tasks.named('processResources') { from(tasks.named(kernel.processResourcesTaskName)) }
+[sourceSets.kernelTest, sourceSets.kernelBenchmark].each { suite ->
+    suite.compileClasspath += runtime
+    suite.runtimeClasspath += runtime + kernel.output
+}
+tasks.named('sourcesJar') {
+    from(crate) {
+        into 'native/uuk'
+        include 'Cargo.toml', 'Cargo.lock', 'src/**'
+    }
+}
+// Inspect the actual release artifact (Forge's reobfuscated archive or the NeoForge jar).
+tasks.matching { it.name == 'verifyLibraryJar' }.configureEach {
+    doLast {
+        new java.util.zip.ZipFile(project.ext.shbuiReleaseArchive.get().asFile).withCloseable { zip ->
+            (project.ext.uukNestedJars + ["${wasmResource}/uuk_core.wasm", "${wasmResource}/UukWasmMachine.class",
+                     'META-INF/licenses/chicory/LICENSE']).each { path ->
+                if (zip.getEntry(path) == null) throw new GradleException("Missing UUK runtime component: ${path}")
+            }
+        }
+    }
+}

@@ -1,22 +1,21 @@
 // Author: dishanhai
 package com.dishanhai.sh_better_ui.kernel.internal;
 
+import com.dishanhai.sh_better_ui.kernel.api.CapabilityDescriptor;
 import com.dishanhai.sh_better_ui.kernel.api.CapabilityKey;
 import com.dishanhai.sh_better_ui.kernel.api.UiId;
 import com.dishanhai.sh_better_ui.kernel.api.VersionRange;
 
-import java.util.ArrayDeque;
 import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.PriorityQueue;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 
 /** Stable bootstrap order and the dependencies required during initialization. */
 final class DependencyGraph {
@@ -71,25 +70,41 @@ final class DependencyGraph {
         }
         var required = new TreeMap<UiId, Set<UiId>>();
         edges.forEach((module, providers) -> required.put(module, Set.copyOf(providers)));
-        var order = sort(modules, edges);
-        boolean added = false;
-        for (var edge : optional) {
-            if (edges.get(edge.consumer()).contains(edge.provider())) {
-                continue;
-            }
-            if (reaches(edges, edge.provider(), edge.consumer())) {
-                diagnostics.add(edge.consumer() + " skipped optional " + edge.requirement() + " to avoid a cycle");
-            } else {
-                edges.get(edge.consumer()).add(edge.provider());
-                added = true;
-            }
-        }
-        return new Plan(added ? sort(modules, edges) : order, Map.copyOf(required), List.copyOf(diagnostics));
+        var order = order(List.copyOf(modules.values()), edges, optional, diagnostics);
+        return new Plan(order, Map.copyOf(required), List.copyOf(diagnostics));
     }
 
     private static boolean eligible(ModuleDiscovery.Module consumer, ModuleDiscovery.Module provider) {
         return !consumer.id().equals(provider.id()) && provider.descriptor().initializationPhase()
                 .compareTo(consumer.descriptor().initializationPhase()) <= 0;
+    }
+
+    static List<UiId> stopOrder(UiId target, List<ModuleDiscovery.Module> running, CapabilityIndex available) {
+        var indices = new HashMap<UiId, Integer>();
+        for (int i = 0; i < running.size(); i++) indices.put(running.get(i).id(), i);
+        var packed = IntStream.builder();
+        packed.add(running.size()).add(indices.get(target));
+        for (var module : running) {
+            var descriptor = module.descriptor();
+            var dependencies = descriptor.dependencies().entrySet().stream().filter(entry -> entry.getValue().required())
+                    .map(Map.Entry::getKey).filter(indices::containsKey).mapToInt(indices::get).toArray();
+            packed.add(dependencies.length).add(descriptor.requiredCapabilities().size());
+            for (int provider : dependencies) packed.add(provider);
+            for (var requirement : descriptor.requiredCapabilities().entrySet()) {
+                var providers = available.offers(requirement.getKey()).stream()
+                        .filter(offer -> requirement.getValue().contains(offer.version()))
+                        .map(CapabilityDescriptor::provider).filter(indices::containsKey).mapToInt(indices::get)
+                        .filter(index -> eligible(module, running.get(index))).toArray();
+                packed.add(providers.length);
+                for (int provider : providers) packed.add(provider);
+            }
+        }
+        var words = packed.build().toArray();
+        int count = RustKernel.buffer("graph_stop_order", words);
+        if (count <= 0) throw new IllegalStateException("Invalid UUK module withdrawal plan");
+        var removed = new ArrayList<UiId>(count);
+        for (int i = 0; i < count; i++) removed.add(running.get(words[i]).id());
+        return removed;
     }
 
     private static void resolveCapabilities(ModuleDiscovery.Module consumer,
@@ -117,67 +132,49 @@ final class DependencyGraph {
         }
     }
 
-    private static List<ModuleDiscovery.Module> sort(Map<UiId, ModuleDiscovery.Module> modules,
-                                                       Map<UiId, Set<UiId>> edges) {
-        var incoming = new TreeMap<UiId, Integer>();
-        var dependents = new HashMap<UiId, List<UiId>>();
-        var ready = new PriorityQueue<UiId>(Comparator
-                .comparing((UiId id) -> modules.get(id).descriptor().initializationPhase()).thenComparing(id -> id));
-        edges.forEach((consumer, providers) -> {
-            incoming.put(consumer, providers.size());
-            if (providers.isEmpty()) {
-                ready.add(consumer);
-            }
-            for (UiId provider : providers) {
-                dependents.computeIfAbsent(provider, id -> new ArrayList<>()).add(consumer);
-            }
-        });
-        var sorted = new ArrayList<ModuleDiscovery.Module>();
-        while (!ready.isEmpty()) {
-            UiId id = ready.remove();
-            sorted.add(modules.get(id));
-            incoming.remove(id);
-            for (UiId dependent : dependents.getOrDefault(id, List.of())) {
-                if (incoming.compute(dependent, (ignored, count) -> count - 1) == 0) {
-                    ready.add(dependent);
-                }
+    private static List<ModuleDiscovery.Module> order(List<ModuleDiscovery.Module> modules,
+            Map<UiId, Set<UiId>> edges, List<Edge> optional, List<String> diagnostics) {
+        int nodes = modules.size();
+        int requiredEdges = edges.values().stream().mapToInt(Set::size).reduce(0, Math::addExact);
+        int pairs = Math.addExact(requiredEdges, optional.size());
+        int[] words = new int[Math.addExact(Math.addExact(3, nodes), Math.multiplyExact(2, pairs))];
+        words[0] = nodes;
+        words[1] = requiredEdges;
+        words[2] = optional.size();
+        int cursor = 3;
+        var indices = new HashMap<UiId, Integer>();
+        for (int i = 0; i < nodes; i++) {
+            var module = modules.get(i);
+            indices.put(module.id(), i);
+            words[cursor++] = module.descriptor().initializationPhase().ordinal();
+        }
+        for (var entry : edges.entrySet()) {
+            for (UiId provider : entry.getValue()) {
+                words[cursor++] = indices.get(entry.getKey());
+                words[cursor++] = indices.get(provider);
             }
         }
-        if (!incoming.isEmpty()) {
-            var path = cycle(edges, incoming.keySet());
+        for (var edge : optional) {
+            words[cursor++] = indices.get(edge.consumer());
+            words[cursor++] = indices.get(edge.provider());
+        }
+
+        int cycleLength = RustKernel.buffer("graph_resolve", words);
+        if (cycleLength < 0) throw new IllegalStateException("Invalid UUK dependency graph buffer");
+        if (cycleLength > 0) {
+            var path = new ArrayList<UiId>(cycleLength);
+            for (int i = 0; i < cycleLength; i++) path.add(modules.get(words[i]).id());
             throw new Rejected("UI module dependency cycle: "
                     + path.stream().map(UiId::toString).collect(Collectors.joining(" -> ")), new HashSet<>(path));
         }
+        var sorted = new ArrayList<ModuleDiscovery.Module>(nodes);
+        for (int i = 0; i < nodes; i++) sorted.add(modules.get(words[i]));
+        for (int i = 0; i < optional.size(); i++) {
+            if (words[nodes + i] != 0) {
+                var edge = optional.get(i);
+                diagnostics.add(edge.consumer() + " skipped optional " + edge.requirement() + " to avoid a cycle");
+            }
+        }
         return List.copyOf(sorted);
-    }
-
-    private static List<UiId> cycle(Map<UiId, Set<UiId>> edges, Set<UiId> remaining) {
-        var path = new ArrayList<UiId>();
-        var visited = new HashMap<UiId, Integer>();
-        UiId next = remaining.iterator().next();
-        while (!visited.containsKey(next)) {
-            visited.put(next, path.size());
-            path.add(next);
-            next = edges.get(next).stream().filter(remaining::contains).findFirst().orElseThrow();
-        }
-        int start = visited.get(next);
-        path.add(next);
-        return path.subList(start, path.size());
-    }
-
-    private static boolean reaches(Map<UiId, Set<UiId>> edges, UiId from, UiId target) {
-        var queue = new ArrayDeque<UiId>();
-        var visited = new HashSet<UiId>();
-        queue.add(from);
-        while (!queue.isEmpty()) {
-            UiId next = queue.remove();
-            if (next.equals(target)) {
-                return true;
-            }
-            if (visited.add(next)) {
-                queue.addAll(edges.get(next));
-            }
-        }
-        return false;
     }
 }

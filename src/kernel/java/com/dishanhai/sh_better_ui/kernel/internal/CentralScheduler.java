@@ -4,14 +4,13 @@ package com.dishanhai.sh_better_ui.kernel.internal;
 import com.dishanhai.sh_better_ui.kernel.api.*;
 
 import java.util.ArrayList;
-import java.util.Comparator;
+import java.util.BitSet;
 import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.PriorityQueue;
 import java.util.Set;
 import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
@@ -222,17 +221,19 @@ final class CentralScheduler {
     }
 
     private UIPhase selectReservedPhase() {
-        int start = (int) ((frame - 1) % ORDINARY.size());
+        int readyPhases = 0;
         for (int i = 0; i < ORDINARY.size(); i++) {
-            UIPhase candidate = ORDINARY.get((start + i) % ORDINARY.size());
-            for (Job job : phases.get(candidate).pending) {
+            for (Job job : phases.get(ORDINARY.get(i)).pending) {
                 if (frameTime - job.submittedAt >= job.task.delayNanos()
                         && (job.predecessor == null || job.predecessor.status == SUCCEEDED)) {
-                    return candidate;
+                    readyPhases |= 1 << i;
+                    break;
                 }
             }
         }
-        return null;
+        if (readyPhases == 0) return null;
+        int index = (int) RustKernel.call("uuk_schedule_reserve", frame, readyPhases, ORDINARY.size());
+        return ORDINARY.get(index);
     }
 
     TaskHandle submit(ModuleAccess access, UITask task) {
@@ -302,7 +303,7 @@ final class CentralScheduler {
     }
 
     private void requireCapacity(Admission plan, int phaseUsed, int backgroundUsed) {
-        if (phaseUsed >= budget.phaseCapacity() || plan.worker() && backgroundUsed >= budget.backgroundCapacity()) {
+        if (!budget.admits(phaseUsed, backgroundUsed, plan.worker())) {
             rejected++;
             throw new IllegalStateException("UI task queue capacity exceeded in " + plan.task().phase());
         }
@@ -349,21 +350,24 @@ final class CentralScheduler {
     private void drain(UIPhase current, Lane lane, Predicate<ScopeLifecycle.Scope> surface) {
         long started = clock.getAsLong();
         List<Job> candidates;
-        PriorityQueue<Job> ready;
+        List<Job> ordered;
+        BitSet ready;
         Map<Handle, List<Job>> dependents;
         synchronized (lock) {
             if (lane.pending.isEmpty()) {
                 return;
             }
             candidates = new ArrayList<>(lane.pending);
-            ready = new PriorityQueue<>(preference());
+            ordered = orderByPreference(candidates);
+            for (int rank = 0; rank < ordered.size(); rank++) ordered.get(rank).rank = rank;
+            ready = new BitSet(ordered.size());
             dependents = new HashMap<>();
             for (Job job : candidates) {
                 if (!eligible(job, started) || !surface.test(job.target)) {
                     continue;
                 }
                 if (job.predecessor == null || job.predecessor.status == SUCCEEDED) {
-                    ready.add(job);
+                    ready.set(job.rank);
                 } else {
                     dependents.computeIfAbsent(job.predecessor, ignored -> new ArrayList<>()).add(job);
                 }
@@ -371,15 +375,17 @@ final class CentralScheduler {
         }
 
         boolean reserved = !ORDINARY.contains(current);
-        int limit = reserved ? budget.phaseTasks()
-                : Math.min(budget.phaseTasks(), Math.max(0, ordinaryRemaining - reserveForLater(current)));
+        int limit = budget.phaseLimit(ordinaryRemaining, !reserved, reserveForLater(current));
         var moduleCalls = new HashMap<ScopeLifecycle.Scope, Integer>();
         int callbacks = 0;
-        while (!ready.isEmpty() && callbacks < limit) {
+        while (callbacks < limit) {
+            int rank = ready.nextSetBit(0);
+            if (rank < 0) break;
             if (callbacks > 0 && clock.getAsLong() - started >= budget.phaseNanos()) {
                 break;
             }
-            Job job = ready.remove();
+            ready.clear(rank);
+            Job job = ordered.get(rank);
             if (moduleCalls.getOrDefault(job.issuer, 0) >= budget.modulePhaseTasks() || !runUi(job)) {
                 continue;
             }
@@ -388,7 +394,7 @@ final class CentralScheduler {
             if (job.handle.status == SUCCEEDED) {
                 List<Job> unblocked = dependents.remove(job.handle);
                 if (unblocked != null) {
-                    ready.addAll(unblocked);
+                    for (Job dependent : unblocked) ready.set(dependent.rank);
                 }
             }
         }
@@ -414,12 +420,23 @@ final class CentralScheduler {
         return reservedOrdinaryPhase != null && current.ordinal() < reservedOrdinaryPhase.ordinal() ? 1 : 0;
     }
 
-    private Comparator<Job> preference() {
-        long currentFrame = frame;
-        return Comparator.<Job>comparingInt(job ->
-                        Math.max(0, job.task.priority().ordinal()
-                                - (int) Math.max(0, Math.min(4, currentFrame - job.submittedFrame - 1))))
-                .thenComparingLong(job -> job.handle.sequence);
+    private List<Job> orderByPreference(List<Job> jobs) {
+        if (jobs.size() < 2) return jobs;
+        // The backend orders the complete lane once. Successful callbacks can make
+        // lower rank numbers runnable immediately, even midway through this drain.
+        int[] words = new int[2 + 6 * jobs.size()];
+        RustKernel.putLong(words, 0, frame);
+        for (int i = 0, row = 2; i < jobs.size(); i++, row += 6) {
+            Job job = jobs.get(i);
+            words[row] = i;
+            words[row + 1] = job.task.priority().ordinal();
+            RustKernel.putLong(words, row + 2, job.submittedFrame);
+            RustKernel.putLong(words, row + 4, job.handle.sequence);
+        }
+        RustKernel.buffer("uuk_schedule_order", words);
+        var ordered = new ArrayList<Job>(jobs.size());
+        for (int row = 2; row < words.length; row += 6) ordered.add(jobs.get(words[row]));
+        return ordered;
     }
 
     private boolean eligible(Job job, long now) {
@@ -493,7 +510,7 @@ final class CentralScheduler {
                     ready.add(job);
                 }
             }
-            ready.sort(preference());
+            ready = orderByPreference(ready);
         }
         for (Job job : ready) {
             synchronized (lock) {
@@ -710,6 +727,7 @@ final class CentralScheduler {
         final long submittedAt;
         final long submittedFrame;
         long readyFrame;
+        int rank; // Owner-thread only, for one non-reentrant phase drain.
         boolean background;
         Runnable continuation;
 

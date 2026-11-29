@@ -6,20 +6,18 @@ import com.dishanhai.sh_better_ui.kernel.api.ModuleDescriptor.ResourceClaim;
 import com.dishanhai.sh_better_ui.kernel.api.ModuleDescriptor.ResourceKind;
 import com.dishanhai.sh_better_ui.kernel.api.ScopeKind;
 import com.dishanhai.sh_better_ui.kernel.api.UiId;
+import java.util.EnumSet;
+import java.util.Map;
 
 final class ConflictResolver {
+    private static final Map<ResourceKind, EnumSet<ConflictPolicy>> POLICIES =
+            RustKernel.rules("resource_policies", ResourceKind.class, ConflictPolicy.class);
     private ConflictResolver() {}
 
     record SlotKey(ResourceKind kind, UiId id, long generation) {}
 
     static void validate(ResourceKind kind, ConflictPolicy policy) {
-        boolean legal = switch (policy) {
-            case REJECT, REPLACE -> true;
-            case QUEUE, RETARGET -> kind == ResourceKind.ANIMATION_PROPERTY;
-            case COEXIST -> kind == ResourceKind.EVENT_SUBSCRIPTION || kind == ResourceKind.MODAL_LAYER;
-            case MERGE -> false;
-        };
-        if (!legal) {
+        if (!POLICIES.get(kind).contains(policy)) {
             throw new IllegalArgumentException("UI resource " + kind + " does not support " + policy);
         }
     }
@@ -44,7 +42,23 @@ final class ConflictResolver {
         };
     }
 
-    static boolean canReplace(int currentPriority, int nextPriority, boolean sameOwner) {
-        return nextPriority > currentPriority || sameOwner && nextPriority == currentPriority;
+    enum Admission { ACTIVATE, REPLACE, QUEUE, RENEW }
+
+    static Admission admit(ResourceClaim claim, ConflictPolicy policy, int active, int waiting,
+                           int heldPriority, int priority, boolean sameOwner, boolean sameTarget, boolean allShared) {
+        int result = (int) RustKernel.call("lease_admit", policy.ordinal(), active, waiting, heldPriority, priority,
+                sameOwner ? 1 : 0, sameTarget ? 1 : 0, allShared ? 1 : 0);
+        return switch (result) {
+            case 0 -> Admission.ACTIVATE;
+            case 1 -> Admission.REPLACE;
+            case 2 -> Admission.QUEUE;
+            case 3 -> Admission.RENEW;
+            case -1 -> throw new IllegalStateException("UI resource replacement lost priority: " + claim);
+            case -2 -> throw new IllegalStateException("UI resource wait queue is full: " + claim);
+            case -3 -> throw new IllegalStateException("Only the active animation owner can retarget " + claim);
+            case -4 -> throw new IllegalStateException("UI resource has no shared slot: " + claim);
+            case -5 -> throw new IllegalStateException("UI resource is held: " + claim);
+            default -> throw new IllegalStateException("Unknown UUK lease admission " + result);
+        };
     }
 }

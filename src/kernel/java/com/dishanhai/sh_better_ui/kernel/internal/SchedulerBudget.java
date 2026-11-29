@@ -12,4 +12,14 @@ record SchedulerBudget(int phaseCapacity, int backgroundCapacity, int background
             throw new IllegalArgumentException("UI scheduler budgets must be positive");
         }
     }
+
+    boolean admits(int phaseUsed, int backgroundUsed, boolean worker) {
+        return RustKernel.call("uuk_schedule_admit", phaseUsed, phaseCapacity,
+                backgroundUsed, backgroundCapacity, worker ? 1 : 0) != 0;
+    }
+
+    int phaseLimit(int remaining, boolean ordinary, int reservedForLater) {
+        return (int) RustKernel.call("uuk_schedule_limit", phaseTasks, remaining,
+                ordinary ? 1 : 0, reservedForLater);
+    }
 }

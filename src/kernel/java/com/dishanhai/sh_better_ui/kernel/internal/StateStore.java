@@ -3,8 +3,10 @@ package com.dishanhai.sh_better_ui.kernel.internal;
 
 import com.dishanhai.sh_better_ui.kernel.api.*;
 
-import java.util.ArrayDeque;
+import java.lang.ref.Cleaner;
+import java.lang.ref.Reference;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Comparator;
 import java.util.ConcurrentModificationException;
 import java.util.HashMap;
@@ -14,6 +16,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.TreeSet;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.function.Function;
@@ -27,7 +30,7 @@ final class StateStore {
     private final BiConsumer<String, Throwable> failures;
     private final ScopedSubscriptions<UiId, Watch> observers;
     private volatile Published published = new Published(0, Map.of(), Map.of());
-    private Graph graph = Graph.of(Map.of());
+    private Graph graph = Graph.of(Map.of(), null);
 
     StateStore(ScopeLifecycle.Scope root, MutationCoordinator mutations, BiConsumer<String, Throwable> failures) {
         this.root = root;
@@ -77,49 +80,28 @@ final class StateStore {
             if (nextEntries.putIfAbsent(result, new Derived(List.copyOf(inputs), compute)) != null) {
                 throw new IllegalArgumentException("State is already derived: " + key.id());
             }
-            var nextGraph = Graph.of(nextEntries);
-            rejectCycle(result, nextGraph);
-            var values = new LinkedHashMap<>(base.values());
-            var changes = new LinkedHashSet<Address>();
-            evaluate(base, nextGraph, result, values, changes);
-            recompute(base, nextGraph, values, changes, Set.of(result));
-            ensureCurrent(base);
-            access.write(target);
-            requireOwner(access, binding);
-            publish(base, values, changes, true);
-            graph = nextGraph;
+            var nextGraph = Graph.of(nextEntries, result);
+            try {
+                var values = new LinkedHashMap<>(base.values());
+                var changes = new LinkedHashSet<Address>();
+                evaluate(base, nextGraph, result, values, changes);
+                recompute(base, nextGraph, values, changes, Set.of(result));
+                ensureCurrent(base);
+                access.write(target);
+                requireOwner(access, binding);
+                publish(base, values, changes, true);
+                replaceGraph(nextGraph);
+            } finally {
+                if (graph != nextGraph) nextGraph.close();
+            }
             return null;
         });
     }
 
-    /** The old graph is acyclic, so a new cycle must include the newly derived address. */
-    private static void rejectCycle(Address result, Graph graph) {
-        var path = new HashMap<Address, Address>();
-        var frontier = new ArrayDeque<Address>();
-        path.put(result, null);
-        frontier.add(result);
-        while (!frontier.isEmpty()) {
-            Address from = frontier.removeFirst();
-            var entry = graph.entries().get(from);
-            if (entry == null) {
-                continue;
-            }
-            for (Address to : entry.inputs()) {
-                if (to.equals(result)) {
-                    var cycle = new ArrayDeque<Address>();
-                    cycle.addFirst(result);
-                    for (Address cursor = from; cursor != null; cursor = path.get(cursor)) {
-                        cycle.addFirst(cursor);
-                    }
-                    throw new IllegalArgumentException("Derived UI state cycle: "
-                            + String.join(" -> ", cycle.stream().map(address -> address.key().toString()).toList()));
-                }
-                if (!path.containsKey(to)) {
-                    path.put(to, from);
-                    frontier.add(to);
-                }
-            }
-        }
+    private void replaceGraph(Graph replacement) {
+        var previous = graph;
+        graph = replacement;
+        previous.close();
     }
 
     Transaction begin(ModuleAccess access) {
@@ -182,38 +164,10 @@ final class StateStore {
 
     private static void recompute(Published base, Graph graph, Map<Address, Object> values,
                                   Set<Address> changed, Set<Address> sources) {
-        if (sources.isEmpty() || graph.dependents().isEmpty()) {
-            return;
-        }
-        // Discover the affected subgraph, then evaluate it in deterministic topological order.
-        var pending = new ArrayDeque<>(sources.stream().sorted(ORDER).toList());
-        var affected = new LinkedHashSet<Address>();
-        while (!pending.isEmpty()) {
-            for (Address next : graph.dependents().getOrDefault(pending.removeFirst(), List.of())) {
-                if (affected.add(next)) {
-                    pending.add(next);
-                }
-            }
-        }
-        var dependencies = new HashMap<Address, Integer>();
-        var ready = new java.util.PriorityQueue<>(ORDER);
-        for (Address node : affected) {
-            int count = (int) graph.entries().get(node).inputs().stream().filter(affected::contains).count();
-            dependencies.put(node, count);
-            if (count == 0) {
-                ready.add(node);
-            }
-        }
-        while (!ready.isEmpty()) {
-            Address node = ready.remove();
+        for (Address node : graph.affected(sources)) {
             var inputs = graph.entries().get(node).inputs();
             if (inputs.stream().anyMatch(changed::contains)) {
                 evaluate(base, graph, node, values, changed);
-            }
-            for (Address next : graph.dependents().getOrDefault(node, List.of())) {
-                if (affected.contains(next) && dependencies.merge(next, -1, Integer::sum) == 0) {
-                    ready.add(next);
-                }
             }
         }
     }
@@ -329,7 +283,7 @@ final class StateStore {
         var entries = new LinkedHashMap<>(graph.entries());
         entries.keySet().removeIf(address -> generations.contains(address.generation()) || !keys.containsKey(address.key()));
         if (entries.size() != graph.entries().size()) {
-            graph = Graph.of(entries);
+            replaceGraph(Graph.of(entries, null));
         }
         if (keys.size() != base.keys().size() || values.size() != base.values().size()) {
             base.keys().keySet().stream().filter(id -> !keys.containsKey(id)).forEach(observers::removeKey);
@@ -347,12 +301,86 @@ final class StateStore {
 
     private record Derived(List<Address> inputs, Function<StateSnapshot, ?> compute) {}
 
-    private record Graph(Map<Address, Derived> entries, Map<Address, List<Address>> dependents) {
-        static Graph of(Map<Address, Derived> entries) {
-            var index = new HashMap<Address, List<Address>>();
-            entries.forEach((result, derived) -> derived.inputs().forEach(input ->
-                    index.computeIfAbsent(input, ignored -> new ArrayList<>()).add(result)));
-            return new Graph(Map.copyOf(entries), index);
+    private static final class Graph {
+        private final Map<Address, Derived> entries;
+        private final List<Address> addresses;
+        private final Map<Address, Integer> indices;
+        private final int handle;
+        private final Cleaner.Cleanable cleanup;
+
+        private Graph(Map<Address, Derived> entries, List<Address> addresses, Map<Address, Integer> indices, int handle) {
+            this.entries = entries;
+            this.addresses = addresses;
+            this.indices = indices;
+            this.handle = handle;
+            cleanup = handle == 0 ? null : RustKernel.own(this, "state_close", handle);
+        }
+
+        Map<Address, Derived> entries() { return entries; }
+
+        static Graph of(Map<Address, Derived> entries, Address added) {
+            var bindings = Map.copyOf(entries);
+            int edges = entries.values().stream().mapToInt(entry -> entry.inputs().size()).reduce(0, Math::addExact);
+            if (edges == 0) return new Graph(bindings, List.of(), Map.of(), 0);
+            var nodes = new TreeSet<>(ORDER);
+            nodes.addAll(entries.keySet());
+            entries.values().forEach(entry -> nodes.addAll(entry.inputs()));
+            var addresses = List.copyOf(nodes);
+            var indices = new HashMap<Address, Integer>();
+            for (int i = 0; i < addresses.size(); i++) indices.put(addresses.get(i), i);
+            int[] words = new int[Math.addExact(2, Math.multiplyExact(2, edges))];
+            words[0] = addresses.size();
+            words[1] = added == null ? -1 : indices.get(added);
+            int cursor = 2;
+            for (var entry : entries.entrySet()) {
+                for (var input : entry.getValue().inputs()) {
+                    words[cursor++] = indices.get(entry.getKey());
+                    words[cursor++] = indices.get(input);
+                }
+            }
+            int handle = RustKernel.buffer("state_open", words);
+            if (handle < 0) throw new IllegalStateException("Invalid derived UI state graph");
+            if (handle == 0) {
+                var cycle = new ArrayList<String>(words[0]);
+                for (int i = 1; i <= words[0]; i++) cycle.add(addresses.get(words[i]).key().toString());
+                throw new IllegalArgumentException("Derived UI state cycle: " + String.join(" -> ", cycle));
+            }
+            try {
+                return new Graph(bindings, addresses, indices, handle);
+            } catch (RuntimeException | Error failure) {
+                RustKernel.call("state_close", handle);
+                throw failure;
+            }
+        }
+
+        List<Address> affected(Set<Address> sources) {
+            if (handle == 0 || sources.isEmpty()) return List.of();
+            int[] words = new int[Math.max(16, Math.addExact(2, sources.size()))];
+            words[0] = handle;
+            int cursor = 2;
+            for (var source : sources) {
+                var index = indices.get(source);
+                if (index != null) words[cursor++] = index;
+            }
+            if (cursor == 2) return List.of();
+            words[1] = cursor - 2;
+            try {
+                int count = RustKernel.buffer("state_plan", words);
+                if (count < 0 && count != Integer.MIN_VALUE) {
+                    words = Arrays.copyOf(words, -count);
+                    count = RustKernel.buffer("state_plan", words);
+                }
+                if (count < 0) throw new IllegalStateException("Invalid derived UI state plan");
+                var order = new ArrayList<Address>(count);
+                for (int i = 0; i < count; i++) order.add(addresses.get(words[i]));
+                return order;
+            } finally {
+                Reference.reachabilityFence(this);
+            }
+        }
+
+        void close() {
+            if (cleanup != null) cleanup.clean();
         }
     }
 

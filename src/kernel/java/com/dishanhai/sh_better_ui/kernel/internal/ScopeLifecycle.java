@@ -11,8 +11,9 @@ import com.dishanhai.sh_better_ui.kernel.api.UiId;
 
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.EnumSet;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -24,15 +25,19 @@ import java.util.function.LongSupplier;
 /** Owns scope generations, shape, and invalidation before cleanup. */
 final class ScopeLifecycle {
     private static final UiId KERNEL_ID = new UiId("sh_better_ui", "kernel");
+    private static final Map<ScopeKind, EnumSet<ScopeKind>> CHILDREN =
+            RustKernel.rules("scope_children", ScopeKind.class, ScopeKind.class);
 
     private final Thread ownerThread = Thread.currentThread();
     private final CleanupManager cleanup;
     private final ResourceOwnership ownership;
     private final Consumer<List<Scope>> invalidated;
-    private final Map<Scope, Set<Scope>> mounts = new LinkedHashMap<>();
+    private final int tree = (int) RustKernel.call("scope_new");
+    private final java.lang.ref.Cleaner.Cleanable releaseTree = RustKernel.own(this, "scope_drop", tree);
+    private final Map<Long, Scope> byGeneration = new HashMap<>();
     private Runnable mutationGuard = () -> {};
     private long generation;
-    private final Scope root = new Scope(null, new Identity(ScopeKind.ENGINE, KERNEL_ID), KERNEL_ID, Set.of());
+    private final Scope root = new Scope(null, new Identity(ScopeKind.ENGINE, KERNEL_ID), KERNEL_ID, Set.of(), null);
 
     ScopeLifecycle(BiConsumer<Scope, Throwable> failures) {
         this(failures, scopes -> {}, System::nanoTime);
@@ -69,7 +74,7 @@ final class ScopeLifecycle {
         if (descriptor.id().equals(KERNEL_ID)) {
             throw new IllegalArgumentException("UI module ID is reserved for the engine: " + KERNEL_ID);
         }
-        return create(root, new Identity(ScopeKind.MODULE, descriptor.id()), descriptor.id(), descriptor.resourceClaims());
+        return create(root, new Identity(ScopeKind.MODULE, descriptor.id()), descriptor.id(), descriptor.resourceClaims(), null);
     }
 
     Scope mountTree(Scope screen, Scope module, UiId id) {
@@ -94,10 +99,8 @@ final class ScopeLifecycle {
         if (!parent.owner().equals(KERNEL_ID) || module.kind() != ScopeKind.MODULE) {
             throw new SecurityException("Only a running module may mount onto a native UI scope");
         }
-        var child = create(parent, new Identity(kind, id), module.owner, module.declared);
-        child.mountedFrom = module;
+        var child = create(parent, new Identity(kind, id), module.owner, module.declared, module);
         child.bindAccess(module.access);
-        mounts.computeIfAbsent(module, ignored -> new LinkedHashSet<>()).add(child);
         return child;
     }
 
@@ -124,7 +127,7 @@ final class ScopeLifecycle {
 
     void beginClose(Scope scope) {
         scope.assertOwner();
-        invalidate(descendants(scope));
+        if (!scope.released) invalidate(descendants(scope));
     }
 
     void close(Scope scope) {
@@ -134,21 +137,22 @@ final class ScopeLifecycle {
         }
         var order = descendants(scope);
         invalidate(order);
-        for (Scope child : order) {
+        if (scope.released) return; // An invalidation callback may already have closed this subtree.
+        int[] closing = new int[1 + order.size() * 2];
+        closing[0] = tree;
+        for (int i = 0; i < order.size(); i++) {
+            var child = order.get(i);
+            RustKernel.putLong(closing, 1 + 2 * i, child.generation);
+            byGeneration.remove(child.generation);
             child.released = true;
             // Cleanup may synchronously mount another scope with the same identity.
             if (child.parent != null) {
                 child.parent.children.remove(child.identity, child);
             }
-            if (child.mountedFrom != null) {
-                var owned = mounts.get(child.mountedFrom);
-                if (owned != null) {
-                    owned.remove(child);
-                    if (owned.isEmpty()) mounts.remove(child.mountedFrom);
-                }
-                child.mountedFrom = null;
-            }
         }
+        RustKernel.buffer("scope_detach", closing);
+        if (scope == root) releaseTree.clean();
+        java.lang.ref.Reference.reachabilityFence(this);
         for (int i = order.size() - 1; i >= 0; i--) {
             cleanup.release(order.get(i));
         }
@@ -167,39 +171,21 @@ final class ScopeLifecycle {
         }
     }
 
-    private Scope create(Scope parent, Identity identity, UiId owner, Set<ResourceClaim> declared) {
+    private Scope create(Scope parent, Identity identity, UiId owner, Set<ResourceClaim> declared, Scope mountOwner) {
         if (parent.children.containsKey(identity)) {
             throw new IllegalStateException("UI scope is already open: " + identity.id());
         }
-        var child = new Scope(parent, identity, owner, declared);
+        var child = new Scope(parent, identity, owner, declared, mountOwner);
         parent.children.put(identity, child);
         return child;
     }
 
     private List<Scope> descendants(Scope scope) {
-        var order = new ArrayList<Scope>();
-        var seen = new LinkedHashSet<Scope>();
-        order.add(scope);
-        seen.add(scope);
-        for (int i = 0; i < order.size(); i++) {
-            var parent = order.get(i);
-            for (var child : parent.children.values()) if (seen.add(child)) order.add(child);
-            for (var mount : mounts.getOrDefault(parent, Set.of())) {
-                if (!mount.isWithin(scope) && seen.add(mount)) order.add(mount);
-            }
-        }
+        long[] generations = RustKernel.scopeClosure(tree, scope.generation);
+        var order = new ArrayList<Scope>(generations.length);
+        for (long id : generations) order.add(byGeneration.get(id));
+        java.lang.ref.Reference.reachabilityFence(this);
         return order;
-    }
-
-    private static boolean allows(ScopeKind parent, ScopeKind child) {
-        return switch (parent) {
-            case ENGINE, MODULE -> child == ScopeKind.CLIENT_SESSION || child == ScopeKind.SCREEN
-                    || child == ScopeKind.RESOURCE_RELOAD || child == ScopeKind.SERVER_SESSION;
-            case CLIENT_SESSION -> child == ScopeKind.SCREEN || child == ScopeKind.UI_TREE;
-            case SCREEN -> child == ScopeKind.UI_TREE;
-            case UI_TREE, COMPONENT -> child == ScopeKind.COMPONENT;
-            case RESOURCE_RELOAD, SERVER_SESSION -> false;
-        };
     }
 
     private record Identity(ScopeKind kind, UiId id) {}
@@ -246,17 +232,21 @@ final class ScopeLifecycle {
         private final ScopeHandle reference = new Reference(this);
         private final Map<Identity, Scope> children = new LinkedHashMap<>();
         private final List<CleanupManager.Binding> resources = new ArrayList<>();
+        private volatile List<ConfigCenter.Lookup> configLookup;
         private volatile boolean open = true;
         private boolean released;
         private ModuleAccess access;
-        private Scope mountedFrom;
 
-        private Scope(Scope parent, Identity identity, UiId owner, Set<ResourceClaim> declared) {
+        private Scope(Scope parent, Identity identity, UiId owner, Set<ResourceClaim> declared, Scope mountOwner) {
             this.parent = parent;
             depth = parent == null ? 0 : parent.depth + 1;
             this.identity = identity;
             this.owner = owner;
             this.declared = declared;
+            RustKernel.call("scope_add", tree, generation, parent == null ? 0 : parent.generation,
+                    mountOwner == null ? 0 : mountOwner.generation);
+            byGeneration.put(generation, this);
+            java.lang.ref.Reference.reachabilityFence(ScopeLifecycle.this);
         }
 
         @Override
@@ -290,10 +280,10 @@ final class ScopeLifecycle {
             mutationGuard.run();
             Objects.requireNonNull(kind, "kind");
             requireNamespace(Objects.requireNonNull(id, "id"));
-            if (!allows(kind(), kind)) {
+            if (!CHILDREN.get(kind()).contains(kind)) {
                 throw new IllegalArgumentException("Cannot open " + kind + " under " + kind());
             }
-            return create(this, new Identity(kind, id), owner, declared);
+            return create(this, new Identity(kind, id), owner, declared, null);
         }
 
         @Override
@@ -333,6 +323,12 @@ final class ScopeLifecycle {
 
         Scope parent() {
             return parent;
+        }
+
+        List<ConfigCenter.Lookup> configLookup() {
+            var plan = configLookup;
+            if (plan == null) configLookup = plan = ConfigCenter.lookupPlan(this);
+            return plan;
         }
 
         Scope ancestor(ScopeKind kind) {

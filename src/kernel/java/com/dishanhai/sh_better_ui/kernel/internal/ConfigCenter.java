@@ -269,36 +269,32 @@ final class ConfigCenter {
     }
 
     private Object resolve(Published source, ScopeLifecycle.Scope scope, ConfigKey<?> key) {
-        Object value = inherited(source, scope, key.id(), RUNTIME_OVERRIDE, null);
-        if (value == null) {
-            value = inherited(source, scope, key.id(), COMPONENT, ScopeKind.COMPONENT);
+        for (var lookup : scope.configLookup()) {
+            Object value = source.values().get(new Address(key.id(), lookup.layer(), lookup.generation()));
+            if (value != null) return value;
         }
-        if (value == null) {
-            value = inherited(source, scope, key.id(), SCREEN, ScopeKind.SCREEN);
-        }
-        if (value == null) {
-            value = source.values().get(new Address(key.id(), USER_GLOBAL, root.generation()));
-        }
-        if (value == null) {
-            value = source.values().get(new Address(key.id(), RESOURCE_THEME, root.generation()));
-        }
-        if (value == null) {
-            value = source.values().get(new Address(key.id(), MODULE_DEFAULTS, root.generation()));
-        }
-        return value == null ? key.defaultValue() : value;
+        return key.defaultValue();
     }
 
-    private static Object inherited(Published source, ScopeLifecycle.Scope scope, UiId key,
-                                    ConfigLayer layer, ScopeKind kind) {
-        for (var current = scope; current != null; current = current.parent()) {
-            if (kind == null || current.kind() == kind) {
-                Object value = source.values().get(new Address(key, layer, current.generation()));
-                if (value != null) {
-                    return value;
-                }
-            }
+    record Lookup(ConfigLayer layer, long generation) {}
+
+    static List<Lookup> lookupPlan(ScopeLifecycle.Scope scope) {
+        int size = scope.depth() + 1;
+        int[] words = new int[2 * size + 3];
+        long[] generations = new long[size];
+        words[0] = size;
+        var current = scope;
+        for (int i = 0; i < size; i++, current = current.parent()) {
+            words[i + 1] = current.kind().ordinal();
+            generations[i] = current.generation();
         }
-        return null;
+        int count = RustKernel.buffer("config_lookup", words);
+        var result = new ArrayList<Lookup>(count);
+        var layers = ConfigLayer.values();
+        for (int i = 0; i < count; i++) {
+            result.add(new Lookup(layers[words[i] & 7], generations[words[i] >>> 3]));
+        }
+        return List.copyOf(result);
     }
 
     private static Binding requireKey(Published current, ConfigKey<?> key) {

@@ -1,5 +1,5 @@
 // Author: dishanhai
-def releaseArchive = project.ext.skijaReleaseArchive
+def releaseArchive = project.ext.shbuiReleaseArchive
 def nativePath = 'io/github/humbleui/skija/'
 def natives = configurations.create('muoniumNatives') {
     canBeConsumed = false

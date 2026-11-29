@@ -4,7 +4,6 @@ package com.dishanhai.sh_better_ui.kernel.internal;
 import com.dishanhai.sh_better_ui.kernel.api.*;
 
 import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -17,10 +16,16 @@ import java.util.function.Supplier;
 
 /** Owner-thread registration and immutable, separately published query views. */
 final class ServiceRegistry {
-    private static final Comparator<RegistrySnapshot.Entry> PREFERENCE = Comparator
-            .<RegistrySnapshot.Entry>comparingInt(entry -> entry.descriptor().priority()).reversed()
-            .thenComparing(entry -> entry.descriptor().providerVersion(), Comparator.reverseOrder())
-            .thenComparing(entry -> entry.origin().moduleId());
+    private static final int[] VISIBILITY_MASKS = visibilityMasks();
+
+    private static int[] visibilityMasks() {
+        var visibility = ServiceDescriptor.Visibility.values();
+        int[] masks = new int[visibility.length];
+        for (var value : visibility) {
+            masks[value.ordinal()] = (int) RustKernel.call("registry_visibility", value.ordinal());
+        }
+        return masks;
+    }
 
     private final Thread ownerThread = Thread.currentThread();
     // Accepted replacements are ordered first. Keep predecessors owned by other modules until they stop.
@@ -143,11 +148,12 @@ final class ServiceRegistry {
 
     private record Entry(RegistrySnapshot.Entry metadata, UIService service, Handle handle) {
         boolean visibleTo(ModuleDiscovery.Module viewer) {
-            return switch (metadata.descriptor().visibility()) {
-                case PUBLIC -> true;
-                case MODULE_PRIVATE -> viewer != null && metadata.origin().moduleId().equals(viewer.id());
-                case KERNEL_PRIVATE -> viewer != null && viewer.core();
-            };
+            int audience = 0;
+            if (viewer != null) {
+                if (metadata.origin().moduleId().equals(viewer.id())) audience |= 1;
+                if (viewer.core()) audience |= 2;
+            }
+            return (VISIBILITY_MASKS[metadata.descriptor().visibility().ordinal()] & (1 << audience)) != 0;
         }
     }
 
@@ -282,23 +288,23 @@ final class ServiceRegistry {
             if (!key.equals(previous.descriptor().key())) {
                 throw new IllegalArgumentException("Incompatible Java type or contract version for UI service " + key.id());
             }
-            return switch (policy) {
-                case REJECT -> throw new IllegalStateException("Duplicate UI service: " + key.id());
-                case KEEP_EXISTING -> false;
-                case SELECT_BY_PRIORITY, REPLACE_IF_ALLOWED -> {
-                    authorize.accept(UIPermission.REPLACE_SERVICE);
-                    var visibility = previous.descriptor().visibility();
-                    if (visibility != next.descriptor().visibility()
-                            || (visibility == ServiceDescriptor.Visibility.MODULE_PRIVATE
-                            && !previous.origin().moduleId().equals(next.origin().moduleId()))) {
-                        throw new SecurityException("Replacement cannot change the visibility of UI service " + key.id());
-                    }
-                    boolean prioritySelection = policy == RegistrationConflictPolicy.SELECT_BY_PRIORITY;
-                    if (!previous.descriptor().replaceable() || (prioritySelection && !next.descriptor().replaceable())) {
-                        throw new IllegalStateException("UI service cannot be replaced: " + key.id());
-                    }
-                    yield !prioritySelection || PREFERENCE.compare(next, previous) < 0;
-                }
+            if (policy == RegistrationConflictPolicy.SELECT_BY_PRIORITY || policy == RegistrationConflictPolicy.REPLACE_IF_ALLOWED) {
+                authorize.accept(UIPermission.REPLACE_SERVICE);
+            }
+            var oldDescriptor = previous.descriptor();
+            var candidate = next.descriptor();
+            int decision = (int) RustKernel.call("registry_replace", policy.ordinal(),
+                    oldDescriptor.visibility().ordinal(), candidate.visibility().ordinal(),
+                    next.origin().moduleId().compareTo(previous.origin().moduleId()),
+                    oldDescriptor.replaceable() ? 1 : 0, candidate.replaceable() ? 1 : 0,
+                    oldDescriptor.priority(), candidate.priority(), candidate.providerVersion().compareTo(oldDescriptor.providerVersion()));
+            return switch (decision) {
+                case 0 -> false;
+                case 1 -> true;
+                case 2 -> throw new IllegalStateException("Duplicate UI service: " + key.id());
+                case 3 -> throw new SecurityException("Replacement cannot change the visibility of UI service " + key.id());
+                case 4 -> throw new IllegalStateException("UI service cannot be replaced: " + key.id());
+                default -> throw new IllegalStateException("Invalid UUK service replacement decision");
             };
         }
 

@@ -19,6 +19,8 @@ SH-Better-UI 是 Forge 1.20.1 与 NeoForge 1.21.1 的 Minecraft 客户端 UI 库
 
 ## 构建
 
+从源码构建任一游戏目标需要 Rust 1.88 或更高版本。安装 Rust 后运行一次 `rustup target add wasm32-unknown-unknown`，Gradle 会编译 UUK 并将它随模组打包。安装成品 JAR 的玩家无需安装 Rust。[UUK 架构](docs/kernel-architecture.md)
+
 Minecraft 26.1.2 的 NeoForge 移植使用独立构建入口，当前为 [alpha 开发版](#neoforge-2612-alpha)。
 
 日常打包运行 `簡易構建.bat`。它以 JDK 21 依次运行 Forge 1.20.1 和 NeoForge 1.21.1 的 `verifyLibraryJar`，增量构建并校验模组 JAR，跳过两个模组的测试套件和源码包。Forge 模组包输出到 `build/libs/sh_better_ui-forge-1.20.1-<version>.jar`，NeoForge 模组包输出到 `neoforge-1.21.1/build/libs/sh_better_ui-neoforge-1.21.1-<version>.jar`。需要完整构建和 JUnit 测试时，运行对应平台的 `build` 任务。

@@ -21,7 +21,7 @@ Minecraft 26.1.2 的 NeoForge 移植使用獨立建置入口，當前為 [alpha 
 
 日常打包執行 `簡易構建.bat`。它以 JDK 21 依序執行 Forge 1.20.1 與 NeoForge 1.21.1 的 `verifyLibraryJar`，增量建置並驗證模組 JAR，略過兩個模組的測試套件與原始碼封裝。Forge 模組包輸出至 `build/libs/sh_better_ui-forge-1.20.1-<version>.jar`，NeoForge 模組包輸出至 `neoforge-1.21.1/build/libs/sh_better_ui-neoforge-1.21.1-<version>.jar`。需要完整建置和 JUnit 測試時，執行對應平台的 `build` 任務。
 
-首次建置時先移除命令中的 `--offline`，讓 Gradle 下載 JEI 編譯用 API。快取建立後可恢復離線建置。
+從原始碼建置各遊戲目標需要 Rust 1.88 或更新版本。安裝後執行一次 `rustup target add wasm32-unknown-unknown`。首次建置時移除 `--offline`，讓 Gradle 下載編譯依賴。發行 JAR 內含 UUK，玩家可直接安裝。[UUK 架構](docs/kernel-architecture.md)
 
 `簡易構建.bat` 使用 UTF-8 無 BOM／Windows CRLF 換行，請保留此格式。雙擊執行後會保留結果視窗；自動化呼叫可傳入 `--no-pause`，退出碼沿用建置結果。
 

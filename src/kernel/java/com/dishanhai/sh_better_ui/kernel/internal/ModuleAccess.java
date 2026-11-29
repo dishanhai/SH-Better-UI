@@ -11,6 +11,7 @@ import static com.dishanhai.sh_better_ui.kernel.api.PermissionDecision.*;
 
 /** A principal created only from a mounted module or trusted host access. */
 final class ModuleAccess implements UIPermissionManager {
+    private static final PermissionDecision[] DECISIONS = PermissionDecision.values();
     private final ScopeLifecycle scopes;
     private final ScopeLifecycle.Scope issuer;
     private final ModuleDiscovery.Module module;
@@ -108,32 +109,14 @@ final class ModuleAccess implements UIPermissionManager {
     }
 
     PermissionDecision decision(UIPermission permission, ScopeLifecycle.Scope target) {
-        if (issuer == null) {
-            return NO_MODULE_CONTEXT;
-        }
-        if (!issuer.isOpen() || !target.isOpen()) {
-            return CLOSED_SCOPE;
-        }
-        if (issuer == scopes.root()) {
-            return GRANTED;
-        }
         var current = grants;
         var boundary = current.get(permission);
-        if (boundary == null) {
-            return MISSING_GRANT;
-        }
-        if (!inside(target, boundary)) {
-            return OUTSIDE_GRANT;
-        }
-        boolean global = target == scopes.root() && switch (permission) {
-            case MODIFY_GLOBAL_CONFIG, MODIFY_GLOBAL_THEME, ACCESS_INTERNAL_DIAGNOSTICS -> true;
-            default -> false;
-        };
-        if (global || permission == UIPermission.MODIFY_FOREIGN_SCOPE || issuer.owner().equals(target.owner())
-                || inside(target, current.get(UIPermission.MODIFY_FOREIGN_SCOPE))) {
-            return GRANTED;
-        }
-        return OUTSIDE_GRANT;
+        boolean sameOwner = issuer != null && issuer.owner().equals(target.owner());
+        return DECISIONS[(int) RustKernel.call("permission_decision", permission.ordinal(),
+                issuer == null ? 0 : 1, issuer != null && issuer.isOpen() && target.isOpen() ? 1 : 0,
+                issuer == scopes.root() ? 1 : 0, boundary != null ? 1 : 0, inside(target, boundary) ? 1 : 0,
+                target == scopes.root() ? 1 : 0, sameOwner ? 1 : 0,
+                !sameOwner && inside(target, current.get(UIPermission.MODIFY_FOREIGN_SCOPE)) ? 1 : 0)];
     }
 
     void require(UIPermission permission, ScopeLifecycle.Scope target) {

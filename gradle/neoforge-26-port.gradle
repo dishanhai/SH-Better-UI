@@ -550,7 +550,7 @@ tasks.register('verifyLibraryJar') {
             def forbidden = zip.entries().findAll { entry ->
                 entry.name == 'META-INF/mods.toml' ||
                         (entry.name.endsWith('.mixins.json') && !portMixinConfigs.contains(entry.name)) ||
-                        (entry.name.startsWith('META-INF/jarjar/') && !entry.directory &&
+                        (entry.name.startsWith('META-INF/jarjar/') && !entry.directory && !uukNestedJars.contains(entry.name) &&
                          !(entry.name in ['META-INF/jarjar/metadata.json', 'META-INF/jarjar/types-0.2.0.jar',
                                           'META-INF/jarjar/skija-shared-0.143.17.jar', 'META-INF/jarjar/jsvg-2.2.0.jar'])) || entry.name.startsWith('kotlin/') ||
                         entry.name.startsWith('thedarkcolour/')

@@ -196,6 +196,31 @@ class ValuesContractTest {
     }
 
     @Test
+    void failedDerivedCallbackKeepsBothHostsGraphsLive() {
+        try (var first = new Fixture(); var second = new Fixture()) {
+            var source = state("source", StateKey.Kind.SCREEN);
+            var doubleValue = state("double", StateKey.Kind.SCREEN);
+            for (var host : List.of(first, second)) {
+                var store = host.state();
+                store.define(source);
+                store.define(doubleValue);
+                store.derive(host.screen(), doubleValue, Set.of(source), values -> values.get(source) * 2);
+            }
+            var failed = state("failed", StateKey.Kind.SCREEN);
+            first.state().define(failed);
+            long version = first.state().snapshot(first.screen()).version();
+            assertThrows(IllegalArgumentException.class, () -> first.state().derive(first.screen(), failed,
+                    Set.of(doubleValue), values -> { throw new IllegalArgumentException("callback failed"); }));
+            assertEquals(version, first.state().snapshot(first.screen()).version());
+            first.state().beginTransaction().set(first.screen(), source, 4).commit();
+            assertEquals(8, first.state().get(first.screen(), doubleValue));
+            first.screen().close();
+            second.state().beginTransaction().set(second.screen(), source, 9).commit();
+            assertEquals(18, second.state().get(second.screen(), doubleValue));
+        }
+    }
+
+    @Test
     void derivedCyclesAndReentrantUpdatersFailBeforePublication() {
         try (var fixture = new Fixture()) {
             var state = fixture.state();

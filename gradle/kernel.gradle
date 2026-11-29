@@ -74,3 +74,4 @@ tasks.named('check') {
 }
 
 apply from: new File(sourceRoot, 'gradle/kernel-benchmark.gradle')
+apply from: new File(sourceRoot, 'gradle/uuk-rust.gradle')

@@ -61,6 +61,12 @@ case "$mode:$project_dir" in
   test:bridge) tasks=(--continue test) ;;
   test:*) tasks=(--continue test kernelTest) ;;
 esac
+if [[ $project_dir != bridge ]]; then
+  rustup target add wasm32-unknown-unknown
+fi
+if [[ $project_dir == . ]]; then
+  cargo test --locked --manifest-path native/uuk/Cargo.toml
+fi
 "$staging/gradle-$gradle_version/bin/gradle" -p "$project_dir" \
   --no-daemon --console=plain --max-workers 3 "${toolchains[@]}" "${dependency_args[@]}" \
   "${tasks[@]}"

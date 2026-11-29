@@ -4,15 +4,13 @@ package com.dishanhai.sh_better_ui.kernel.internal;
 import com.dishanhai.sh_better_ui.kernel.api.live.ActivityService.Kind;
 import com.dishanhai.sh_better_ui.kernel.api.live.ActivityService.Priority;
 
-import java.time.Duration;
-import java.util.Comparator;
+import java.util.ArrayList;
 import java.util.List;
 
 /** Pure ranking; the central kernel's measure phase owns the current presentation. */
 final class LiveActivityArbiter {
-    static final long MIN_DWELL = Duration.ofMillis(600).toNanos();
-    static final long FAIRNESS_INTERVAL = Duration.ofMillis(500).toNanos();
-    private static final long FAIRNESS_POINT = Duration.ofMillis(5).toNanos();
+    static final long MIN_DWELL = RustKernel.call("uuk_activity_dwell");
+    static final long FAIRNESS_INTERVAL = RustKernel.call("uuk_activity_interval");
 
     record Candidate(long instance, Priority priority, Kind kind, long waitingSince, long updatedAt, boolean interruptible) {}
 
@@ -20,32 +18,26 @@ final class LiveActivityArbiter {
 
     static List<Candidate> rank(List<Candidate> candidates, long primary, long primarySince, long pinned,
                                 boolean interacting, long now) {
-        var order = Comparator.comparingLong((Candidate candidate) -> score(candidate, primary, pinned, now))
-                .reversed().thenComparingLong(Candidate::instance);
-        var ranked = new java.util.ArrayList<>(candidates);
-        ranked.sort(order);
-        for (int index = 1; index < ranked.size(); index++) {
-            var candidate = ranked.get(index);
-            if (candidate.instance != primary) continue;
-            var challenger = ranked.get(0);
-            if (interacting || challenger.priority != Priority.CRITICAL
-                    && (!candidate.interruptible || now - primarySince < MIN_DWELL)) {
-                ranked.remove(index);
-                ranked.add(0, candidate);
-            }
-            break;
+        if (candidates.size() < 2) return new ArrayList<>(candidates);
+        int[] words = new int[9 + 10 * candidates.size()];
+        RustKernel.putLong(words, 0, primary);
+        RustKernel.putLong(words, 2, primarySince);
+        RustKernel.putLong(words, 4, pinned);
+        RustKernel.putLong(words, 6, now);
+        words[8] = interacting ? 1 : 0;
+        for (int i = 0, row = 9; i < candidates.size(); i++, row += 10) {
+            var item = candidates.get(i);
+            words[row] = i;
+            RustKernel.putLong(words, row + 1, item.instance());
+            words[row + 3] = item.priority().ordinal();
+            words[row + 4] = item.kind().ordinal();
+            RustKernel.putLong(words, row + 5, item.waitingSince());
+            RustKernel.putLong(words, row + 7, item.updatedAt());
+            words[row + 9] = item.interruptible() ? 1 : 0;
         }
+        RustKernel.buffer("uuk_activity_rank", words);
+        var ranked = new ArrayList<Candidate>(candidates.size());
+        for (int row = 9; row < words.length; row += 10) ranked.add(candidates.get(words[row]));
         return ranked;
-    }
-
-    private static long score(Candidate candidate, long primary, long pinned, long now) {
-        long tier = candidate.priority.ordinal() * 1_000L;
-        long waiting = candidate.instance == primary ? 0
-                : Math.min(6_000, Math.max(0, now - candidate.waitingSince) / FAIRNESS_POINT);
-        long freshness = now - candidate.updatedAt < FAIRNESS_INTERVAL ? 80 : 0;
-        long urgency = candidate.kind == Kind.NOTIFICATION ? 150 : 0;
-        long preference = candidate.instance == pinned ? 8_000 : 0;
-        if (candidate.priority == Priority.CRITICAL) tier += 16_000;
-        return tier + waiting + freshness + urgency + preference;
     }
 }

@@ -19,6 +19,8 @@ SH-Better-UI is a Minecraft client UI library for Forge 1.20.1 and NeoForge 1.21
 
 ## Build
 
+Building any game target requires Rust 1.88 or later. Run `rustup target add wasm32-unknown-unknown` once after installing Rust. Gradle compiles the UUK core and bundles it in the mod JAR. Players can run the packaged mod without a Rust installation. [Kernel architecture](docs/kernel-architecture.md)
+
 The NeoForge port for Minecraft 26.x uses separate builds and is currently an [alpha development version](#neoforge-26x-alpha).
 
 Run `簡易構建.bat` for everyday packaging. It uses JDK 21 to run `verifyLibraryJar` for Forge 1.20.1 and NeoForge 1.21.1 in sequence. It builds and verifies the mod JARs incrementally and skips the two mods' test suites and source JARs. The Forge mod goes to `build/libs/sh_better_ui-forge-1.20.1-<version>.jar`. The NeoForge mod goes to `neoforge-1.21.1/build/libs/sh_better_ui-neoforge-1.21.1-<version>.jar`. Run the platform's `build` task for a full build with JUnit tests.

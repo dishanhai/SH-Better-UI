@@ -15,6 +15,9 @@ final class EventBus {
     private static final int MAX_DISPATCHES = 256;
     private static final EventResult PASS = new EventResult(false, false, false, false, false, false);
     private static final Comparator<Listener> ORDER = Comparator.comparingInt(Listener::priority).reversed();
+    private static final UIEventPhase[] PHASES = UIEventPhase.values();
+    private static final int[] ACTIONS = actionMasks();
+    private static final int STOPPED = 1, IMMEDIATE = 2, PREVENTED = 4, HANDLED = 8, CONSUMED = 16;
 
     private final ScopeLifecycle scopes;
     private final CentralScheduler scheduler;
@@ -23,6 +26,23 @@ final class EventBus {
     private final BiConsumer<String, Throwable> failures;
     private int depth;
     private int delivered;
+    private int[] lastRoute = new int[0];
+
+    private static int[] actionMasks() {
+        int[] masks = new int[6];
+        RustKernel.buffer("uuk_event_actions", masks);
+        return masks;
+    }
+
+    private int[] route(int pathLength) {
+        int hops = 2 * pathLength - 1;
+        if (lastRoute.length != hops) {
+            int[] next = new int[hops];
+            RustKernel.buffer("uuk_event_route", next);
+            lastRoute = next;
+        }
+        return lastRoute;
+    }
 
     EventBus(ScopeLifecycle scopes, CentralScheduler scheduler, MutationCoordinator mutations,
              BiConsumer<String, Throwable> failures, RuntimeStatistics metrics) {
@@ -114,17 +134,12 @@ final class EventBus {
         try {
             var event = new Dispatch(source, type, target, payload, activeScreen);
             var path = new ArrayList<ScopeLifecycle.Scope>();
-            for (var parent = target.parent(); parent != null; parent = parent.parent()) {
-                path.add(parent);
+            for (var current = target; current != null; current = current.parent()) {
+                path.add(current);
             }
-            for (int i = path.size() - 1; i >= 0 && event.propagates(); i--) {
-                deliver(event, path.get(i), UIEventPhase.CAPTURE);
-            }
-            if (event.propagates()) {
-                deliver(event, target, UIEventPhase.TARGET);
-            }
-            for (int i = 0; i < path.size() && event.propagates(); i++) {
-                deliver(event, path.get(i), UIEventPhase.BUBBLE);
+            for (int hop : route(path.size())) {
+                if (!event.propagates()) break;
+                deliver(event, path.get(hop >>> 2), PHASES[hop & 3]);
             }
             return event.result();
         } finally {
@@ -143,7 +158,7 @@ final class EventBus {
     private void deliver(Dispatch event, ScopeLifecycle.Scope current, UIEventPhase phase) {
         var snapshot = listeners.forKey(new Address(event.type, current, phase));
         for (int i = 0; i < snapshot.size(); i++) {
-            if (event.immediate || !event.target.isOpen()) {
+            if (event.has(IMMEDIATE) || !event.target.isOpen()) {
                 return;
             }
             var entry = snapshot.get(i);
@@ -176,11 +191,7 @@ final class EventBus {
         final ScopeLifecycle.Scope target;
         final Object payload;
         final ScopeLifecycle.Scope activeScreen;
-        boolean stopped;
-        boolean immediate;
-        boolean prevented;
-        boolean handled;
-        boolean consumed;
+        int flags;
         ModuleAccess consumer;
 
         Dispatch(UiId source, UIEventType<?> type, ScopeLifecycle.Scope target, Object payload,
@@ -192,14 +203,18 @@ final class EventBus {
             this.activeScreen = activeScreen;
         }
 
+        boolean has(int flag) {
+            return (flags & flag) != 0;
+        }
+
         boolean propagates() {
-            return !stopped && target.isOpen();
+            return !has(STOPPED) && target.isOpen();
         }
 
         EventResult result() {
             boolean block = consumer != null && activeScreen.isOpen() && type.cancelable()
                     && consumer.decision(UIPermission.BLOCK_VANILLA_INPUT, target).allowed();
-            return new EventResult(stopped, immediate, prevented, handled, consumed, block);
+            return new EventResult(has(STOPPED), has(IMMEDIATE), has(PREVENTED), has(HANDLED), has(CONSUMED), block);
         }
     }
 
@@ -228,27 +243,25 @@ final class EventBus {
         @Override
         public void stopPropagation() {
             checkActive();
-            event.stopped = true;
+            event.flags |= ACTIONS[0];
         }
 
         @Override
         public void stopImmediatePropagation() {
-            stopPropagation();
-            event.immediate = true;
+            checkActive();
+            event.flags |= ACTIONS[1];
         }
 
         @Override
         public void preventDefault() {
             checkActive();
-            if (event.type.cancelable()) {
-                event.prevented = true;
-            }
+            event.flags |= ACTIONS[event.type.cancelable() ? 3 : 2];
         }
 
         @Override
         public void markHandled() {
             checkActive();
-            event.handled = true;
+            event.flags |= ACTIONS[4];
         }
 
         @Override
@@ -258,8 +271,7 @@ final class EventBus {
                 access.require(UIPermission.BLOCK_VANILLA_INPUT, event.target);
                 event.consumer = access;
             }
-            stopImmediatePropagation();
-            event.consumed = true;
+            event.flags |= ACTIONS[5];
         }
 
         private void checkActive() {

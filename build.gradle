@@ -310,7 +310,7 @@ tasks.register('verifyLibraryJar') {
 }
 tasks.named('build') { dependsOn 'devJar', 'verifyLibraryJar' }
 
-ext.skijaReleaseArchive = layout.buildDirectory.file("libs/${releaseJarName}")
+ext.shbuiReleaseArchive = layout.buildDirectory.file("libs/${releaseJarName}")
 apply from: 'gradle/skija-release.gradle'
 
 publishing {

@@ -1,7 +1,7 @@
 <!-- 作者：山海／dishanhai -->
 # Unified UI Kernel 架構
 
-Unified UI Kernel 將純 Java 17 內核接到九項內建 UI 服務及兩端原生客戶端。Loader 保留對啟動、原生事件與關閉的控制，第三方以同一套公開查詢和模組契約接入。 [公開 API](public-api.md) · [工程審計](kernel-audit.md) · [分階段驗證](kernel-migration-plan.md)
+Unified UI Kernel 透過 Java 17 的公開契約將 Rust 核心接到內建 UI 服務。Loader 控制啟動、原生事件與關閉，第三方模組透過 `UnifiedUI.get()` 查詢引擎。 [公開 API](public-api.md) · [工程審計](kernel-audit.md) · [分階段驗證](kernel-migration-plan.md)
 
 ## 工程與入口
 
@@ -21,7 +21,15 @@ flowchart TD
     Legacy --> Adapter
 ```
 
-保留兩套獨立 Gradle 啟動點。共用 `src/kernel/java` 作為純 Java 17 source set，其中 `com.dishanhai.sh_better_ui.kernel.api` 是公開契約，`kernel.internal` 是實作。兩端透過同一份 `gradle/kernel.gradle` 把輸出接進 main、test、發行包和 sources JAR。核心使用 JDK 21 工具鏈及 `--release 17`，Forge 主程式亦保留 Java 17 位元碼，NeoForge 其餘源碼以 21 編譯。雙端獨立的 `kernelTest` 共用 `src/kernelTest/java`，以 Java 17 執行。Minecraft 適配在既有的 main 源集，雙端以各自 `UiClient` 或明列的替換類接線。 [平台相容性](platform-compatibility.md)
+Forge 1.20.1 和 NeoForge 1.21.1、26.1.2、26.2 共用 `native/uuk` Rust crate 與 `src/kernel/java` 的 JVM 宿主。Rust 負責模組依賴圖與退出順序、服務仲裁、作用域樹、生命週期規則、工作排序與配額、失效傳播規則、事件路由、租約准入、權限決策、設定查詢順序、狀態依賴圖及交易通知的循環檢查。宿主持有 Java 服務物件、泛型值、監聽器、執行緒與已發布的不可變快照，依 Rust 產生的計畫在原有執行緒呼叫模組。Minecraft 畫面、原生資源與 Loader 事件由各平台的適配器接入。 [平台相容性](platform-compatibility.md)
+
+各平台由 `gradle/uuk-rust.gradle` 調用 Cargo 編譯 `wasm32-unknown-unknown`，再用 Chicory 預先編譯為 JVM 位元碼。發行包攜帶同一次建置的 Wasm 模組、編譯後的 Machine 與執行庫。遊戲執行期間直接載入成品，使用者只需安裝模組及既有的遊戲依賴。Rust 源碼亦隨 sources JAR 提供。[建置接線](../gradle/uuk-rust.gradle)
+
+Java 宿主使用 JDK 21 編譯為 `--release 17`。四個目標的 `kernelTest` 在 Java 17 上透過同一個 Rust 入口執行。`RustKernel` 核對模組 ABI，並將線性記憶體的寫入、呼叫及讀回放在同一把鎖內。兩次 Rust 呼叫之間可執行 Java 回呼。本文的服務及生命週期契約亦適用於重入的模組回呼。[宿主入口](../src/kernel/java/com/dishanhai/sh_better_ui/kernel/internal/RustKernel.java)
+
+本次遷移以 `4248abb8` 為共享 API 基線。四個發行包各通過 560 項核心契約測試；630 個共享公開型別的二進位簽章一致。以舊 API 編譯的消費者在各包完成啟動、一幀調度、派生狀態更新、模組退出及引擎關閉。Windows 客戶端另驗證了 Forge 1.20.1、NeoForge 1.21.1 的輸入、重掛載與設定還原，以及兩個 NeoForge 26.x 版本的 OpenGL 頁面開啟、鍵盤操作和模態返回。
+
+同機 Java 21 CPU 基準包含 14 個場景，各自預熱及取樣 2,000 次。32 個動畫回呼的 p95 從 0.109 增至 0.191 毫秒，256 個狀態寫入的 p95 從 0.673 降至 0.306 毫秒。四個專案的 `kernelBenchmark` 任務可重跑相同的工作負載。[基準程式](../src/kernelBenchmark/java/com/dishanhai/sh_better_ui/kernel/internal/KernelBenchmarkWorkloads.java)
 
 沿用現有 mod ID、Forge 開發／重映射 JAR 與 NeoForge JAR。核心類由 SH-Better-UI 自身封裝一次。消費模組照現行方式聲明依賴。分離 source set 可用 `jdeps` 和 class major 檢查 Java 17 的依賴邊界。正式包以 ABI 比對驗證，原生行為以隔離的開發客戶端驗證。
 
