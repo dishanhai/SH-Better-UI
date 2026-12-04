@@ -68,7 +68,8 @@ dependencies {
     implementation 'com.google.zxing:core:3.5.3'
     implementation 'io.github.humbleui:types:0.2.0'
     implementation 'io.github.humbleui:skija-shared:0.143.17'
-    runtimeOnly 'io.github.humbleui:skija-windows-x64:0.143.17'
+    runtimeOnly 'io.github.humbleui:skija-windows-x64:0.143.17'
+    testRuntimeOnly 'io.github.humbleui:skija-linux-x64:0.143.17'
     testImplementation platform('org.junit:junit-bom:5.10.2')
     testImplementation 'org.junit.jupiter:junit-jupiter'
 }
