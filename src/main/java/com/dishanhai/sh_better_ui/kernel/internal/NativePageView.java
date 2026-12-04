@@ -22,6 +22,7 @@ import com.dishanhai.sh_better_ui.kernel.api.page.UiNode;
 import com.dishanhai.sh_better_ui.kernel.api.page.UiPageTextReadability;
 import com.dishanhai.sh_better_ui.kernel.api.page.UiPageType;
 import com.dishanhai.sh_better_ui.kernel.api.page.UiValue;
+import com.dishanhai.sh_better_ui.kernel.api.richtext.BindingText;
 import com.dishanhai.sh_better_ui.kernel.api.richtext.ImageNode;
 import com.dishanhai.sh_better_ui.kernel.api.richtext.LocalizedText;
 import com.dishanhai.sh_better_ui.kernel.api.richtext.ParagraphBreak;
@@ -734,6 +735,8 @@ final class NativePageView {
             for (var node : document.nodes()) {
                 if (node instanceof TextRun run) {
                     result.append(Component.literal(run.text()).withStyle(style(run.style(), highContrast)));
+                } else if (node instanceof BindingText binding) {
+                    result.append(Component.literal(binding.fallback()).withStyle(style(binding.style(), highContrast)));
                 } else if (node instanceof ParagraphBreak) {
                     result.append(Component.literal("\n\n"));
                 } else if (node instanceof LocalizedText localized) {

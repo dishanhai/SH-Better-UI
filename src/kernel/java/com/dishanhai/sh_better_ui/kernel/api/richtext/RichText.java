@@ -45,6 +45,10 @@ public final class RichText {
             return add(new LocalizedText(nextId(), key, fallback, arguments, style));
         }
 
+        public Builder binding(UiId source, String format, String fallback, RichStyle style) {
+            return add(new BindingText(nextId(), source, format, fallback, style));
+        }
+
         public Builder paragraph(int spacing) {
             return add(new ParagraphBreak(nextId(), spacing));
         }

@@ -1,11 +1,14 @@
 // Author: dishanhai
 package com.dishanhai.sh_better_ui.client.gui.text;
 
+import com.dishanhai.sh_better_ui.kernel.api.richtext.RichTextGraphemes;
+import net.minecraft.client.StringSplitter;
 import net.minecraft.network.chat.Component;
 import net.minecraft.client.gui.Font;
 import net.minecraft.network.chat.CommonComponents;
 import net.minecraft.network.chat.FormattedText;
 import net.minecraft.network.chat.Style;
+import net.minecraft.util.FormattedCharSink;
 import net.minecraft.util.FormattedCharSequence;
 
 import java.util.ArrayList;
@@ -147,6 +150,40 @@ public final class UiRichText {
         return prepare(UiTextEffects.normalize(text)).getVisualOrderText();
     }
 
+    /** Fits an already ordered line. The retained glyphs keep their source indices and native styles. */
+    public static FormattedCharSequence fit(Font font, FormattedCharSequence text, int width) {
+        return fit(font.getSplitter(), text, width);
+    }
+
+    public static FormattedCharSequence fit(StringSplitter splitter, FormattedCharSequence text, int width) {
+        if (width <= 0) return FormattedCharSequence.EMPTY;
+        var prepared = prepare(text);
+        if (splitter.stringWidth(prepared) <= width) return prepared;
+        var marker = CommonComponents.ELLIPSIS.getVisualOrderText();
+        float available = width - splitter.stringWidth(marker);
+        if (available < 0) return FormattedCharSequence.EMPTY;
+
+        var glyphs = collect(prepared);
+        var plain = new StringBuilder();
+        for (var glyph : glyphs) plain.appendCodePoint(glyph.cp());
+        int count = 0, offset = 0, retained = 0;
+        float used = 0;
+        for (int end : RichTextGraphemes.ends(plain.toString())) {
+            while (offset < end) {
+                var glyph = glyphs.get(count++);
+                used += splitter.stringWidth(FormattedCharSequence.codepoint(glyph.cp(), glyph.style()));
+                offset += Character.charCount(glyph.cp());
+            }
+            if (used > available) break;
+            retained = count;
+        }
+        var prefix = List.copyOf(glyphs.subList(0, retained));
+        int markerIndex = prefix.stream().mapToInt(glyph -> glyph.index() + Character.charCount(glyph.cp()))
+                .max().orElse(0);
+        return sink -> emit(prefix, sink)
+                && marker.accept((index, style, cp) -> sink.accept(markerIndex + index, style, cp));
+    }
+
     /** Also accepts raw forward sequences supplied by tooltip and third-party GUI APIs. */
     public static FormattedCharSequence prepare(FormattedCharSequence text) {
         Objects.requireNonNull(text, "text");
@@ -156,8 +193,7 @@ public final class UiRichText {
             return !candidate[0];
         });
         if (!candidate[0]) return text;
-        var input = new ArrayList<Glyph>();
-        text.accept((index, style, cp) -> { input.add(new Glyph(index, style, cp)); return true; });
+        var input = collect(text);
         var output = new ArrayList<Glyph>();
         boolean changed = false;
         for (int from = 0; from < input.size();) {
@@ -184,10 +220,18 @@ public final class UiRichText {
         }
         if (!changed) return text;
         List<Glyph> glyphs = List.copyOf(output);
-        return sink -> {
-            for (var glyph : glyphs) if (!sink.accept(glyph.index(), glyph.style(), glyph.cp())) return false;
-            return true;
-        };
+        return sink -> emit(glyphs, sink);
+    }
+
+    private static List<Glyph> collect(FormattedCharSequence sequence) {
+        var result = new ArrayList<Glyph>();
+        sequence.accept((index, style, cp) -> { result.add(new Glyph(index, style, cp)); return true; });
+        return result;
+    }
+
+    private static boolean emit(List<Glyph> glyphs, FormattedCharSink sink) {
+        for (var glyph : glyphs) if (!sink.accept(glyph.index(), glyph.style(), glyph.cp())) return false;
+        return true;
     }
 
     public static String itemId(Style style, int codePoint) {

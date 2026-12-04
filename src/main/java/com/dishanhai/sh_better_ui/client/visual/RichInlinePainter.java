@@ -45,27 +45,31 @@ final class RichInlinePainter {
             var image = textures.get(frames.textureAt(frameTime, reducedMotion));
             drawn = image != null;
             if (drawn) RichTextView.paintImage(graphics, box, image);
-        } else if (node.content() instanceof Icon icon) {
-            paintIcon(graphics, box, icon);
-            drawn = true;
         } else if (node.content() instanceof Button button) {
             paintButton(graphics, font, box, button, state);
             drawn = true;
         } else if (node.content() instanceof Slider slider) {
             paintSlider(graphics, font, box, slider, state);
             drawn = true;
-        } else if (node.content() instanceof Entity entity) {
-            drawn = paintEntity(graphics, box, entity, interaction.objects());
         } else {
-            var ingredient = interaction.ingredient(node);
-            drawn = ingredient.isPresent();
-            if (drawn) paintIngredient(graphics, box, ingredient.orElseThrow());
+            drawn = paintPassive(graphics, box, node, interaction.objects(), interaction.ingredient(node));
         }
         if (state.dropTarget() || state.focused() && !(node.content() instanceof Button)
                 && !(node.content() instanceof Slider)) {
             outline(graphics, box, DarkModeTheme.accentColor());
         }
         return drawn;
+    }
+
+    static boolean paintPassive(GuiGraphics graphics, Rect box, RichObjectNode node, RichInlineObjects objects,
+                                Optional<com.dishanhai.sh_better_ui.client.jei.JeiIntegration.Ingredient> ingredient) {
+        if (node.content() instanceof Icon icon) {
+            paintIcon(graphics, box, icon);
+            return true;
+        }
+        if (node.content() instanceof Entity entity) return paintEntity(graphics, box, entity, objects);
+        ingredient.ifPresent(value -> paintIngredient(graphics, box, value));
+        return ingredient.isPresent();
     }
 
     private static void paintButton(GuiGraphics graphics, Font font, Rect box, Button button,

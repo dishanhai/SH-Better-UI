@@ -2,11 +2,17 @@
 package com.dishanhai.sh_better_ui.client.visual;
 
 import com.dishanhai.sh_better_ui.kernel.api.richtext.*;
+import com.dishanhai.sh_better_ui.kernel.api.UiId;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.Style;
+import net.minecraft.locale.Language;
 import net.minecraft.resources.Identifier;
+import net.minecraft.util.FormattedCharSequence;
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.Map;
 import java.util.Objects;
 import java.util.function.Predicate;
 
@@ -17,16 +23,28 @@ public final class NativeRichDocumentView {
     private final Font font;
     private final RichLayoutSnapshot layout;
     private final Component narration;
+    private final Map<UiId, Style> styles;
+    private final Map<RichLayoutSnapshot.Fragment, FormattedCharSequence> sequences = new HashMap<>();
+    private final boolean visualOrder;
+
     public NativeRichDocumentView(Font font, RichDocument source, int width) {
+        this(font, new RichTextComponents.Snapshot(source, Map.of()), width);
+    }
+
+    public NativeRichDocumentView(Font font, RichTextComponents.Snapshot source, int width) {
         this.font = Objects.requireNonNull(font);
         Objects.requireNonNull(source);
-        if (source.nodes().size() > 8192) throw new IllegalArgumentException("Document has too many nodes");
+        styles = source.nativeStyles();
+        visualOrder = source.visualOrder();
+        if (source.document().nodes().size() > 8192) throw new IllegalArgumentException("Document has too many nodes");
         var nodes = new ArrayList<InlineNode>();
         long characters = 0;
-        for (var node : source.nodes()) {
+        for (var node : source.document().nodes()) {
             InlineNode resolved = node;
             if (node instanceof LocalizedText text)
                 resolved = new TextRun(text.id(), RichTextComponents.localized(text).getString(), text.style());
+            else if (node instanceof BindingText binding)
+                resolved = binding.fallbackRun();
             else if (node instanceof RichObjectNode object)
                 resolved = new TextRun(object.id(), object.altText());
             else if (node instanceof RichExtensionNode extension)
@@ -47,14 +65,20 @@ public final class NativeRichDocumentView {
             public int ascent() { return font.lineHeight; }
             public int descent() { return 3; }
             public int width(String text) { return font.width(text); }
-            public int width(TextRun run, String text) { return font.width(component(run, text)); }
+            public int width(TextRun run, String text) { return font.width(sequence(run, text)); }
         });
+        for (var line : layout.lines()) for (var fragment : line.fragments()) {
+            if (fragment.node() instanceof TextRun run) sequences.put(fragment, sequence(run, fragment.text()));
+        }
     }
     public RichLayoutSnapshot layout() { return layout; }
     public Component narration() { return narration.copy(); }
     public int height() { return layout.height(); }
-    private static Component component(TextRun run, String text) {
-        return Component.literal(text).setStyle(RichTextComponents.nativeStyle(run.style()));
+    private FormattedCharSequence sequence(TextRun run, String text) {
+        var style = styles.get(run.id());
+        if (style == null) style = RichTextComponents.nativeStyle(run.style());
+        return visualOrder ? FormattedCharSequence.forward(text, style)
+                : Language.getInstance().getVisualOrder(Component.literal(text).setStyle(style));
     }
     /** Only static PNG resource-pack assets, never URL or absolute filesystem locations. */
     public static boolean isStaticImage(ImageNode image) {
@@ -74,8 +98,8 @@ public final class NativeRichDocumentView {
                 for (var fragment : line.fragments()) {
                     var box = fragment.bounds();
                     int left = x + box.x(), top = y + box.y();
-                    if (fragment.node() instanceof TextRun run) {
-                        graphics.text(font, component(run, fragment.text()), left, top, 0xffe0e6ef, false);
+                    if (fragment.node() instanceof TextRun) {
+                        graphics.text(font, sequences.get(fragment), left, top, 0xffe0e6ef, false);
                     } else if (fragment.node() instanceof ImageNode image) {
                         var texture = Identifier.parse(image.texture().toString());
                         NativeRichMedia.Region region = null;

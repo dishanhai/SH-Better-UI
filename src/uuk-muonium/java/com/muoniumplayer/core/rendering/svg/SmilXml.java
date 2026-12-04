@@ -48,7 +48,7 @@ final class SmilXml {
     static Element parse(String text) {
         Cursor cursor = new Cursor(text);
         cursor.skipMisc();
-        Element root = parseElement(cursor);
+        Element root = parseElement(cursor, 0);
         cursor.skipMisc();
         if (!cursor.eof()) {
             throw new IllegalStateException("根元素后面还有内容: " + cursor.preview());
@@ -56,7 +56,10 @@ final class SmilXml {
         return root;
     }
 
-    private static Element parseElement(Cursor cursor) {
+    private static Element parseElement(Cursor cursor, int depth) {
+        if (depth > 64 || ++cursor.elements > 8192) {
+            throw new IllegalStateException("SVG element budget exceeded");
+        }
         expect(cursor, '<');
         Element element = new Element(readName(cursor));
         parseAttributes(cursor, element);
@@ -65,7 +68,7 @@ final class SmilXml {
             // SMIL 元素在这批素材里都是自闭合的；真遇到配对写法也照读，只是它不会有子节点被用到。
             skipChildren(cursor, element);
         } else {
-            parseChildren(cursor, element);
+            parseChildren(cursor, element, depth);
         }
         return element;
     }
@@ -96,7 +99,7 @@ final class SmilXml {
         }
     }
 
-    private static void parseChildren(Cursor cursor, Element element) {
+    private static void parseChildren(Cursor cursor, Element element, int depth) {
         if (cursor.closedSelf) {
             cursor.closedSelf = false;
             return;
@@ -119,7 +122,7 @@ final class SmilXml {
             if (cursor.eof() || cursor.startsWith("</")) {
                 continue;
             }
-            Element child = parseElement(cursor);
+            Element child = parseElement(cursor, depth + 1);
             child.parent = element;
             element.children.add(child);
         }
@@ -243,6 +246,7 @@ final class SmilXml {
     private static final class Cursor {
         final String text;
         int pos;
+        int elements;
         /** 刚读过的开标签是不是 {@code />} 收尾 —— 决定还要不要读子树。 */
         boolean closedSelf;
 

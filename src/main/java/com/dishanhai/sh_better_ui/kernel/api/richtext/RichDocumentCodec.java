@@ -25,7 +25,7 @@ public final class RichDocumentCodec {
     public static final int VERSION = 1;
     public static final Codec<RichDocument> CODEC = codecInternal(null);
     private static final Set<String> STYLE_FIELDS = Set.of("color", "font", "bold", "italic",
-            "underlined", "strikethrough", "obfuscated");
+            "underlined", "strikethrough", "obfuscated", "token");
 
     private RichDocumentCodec() {}
 
@@ -98,6 +98,12 @@ public final class RichDocumentCodec {
                 localized.arguments().forEach(args::add);
                 out.add("arguments", args);
                 writeStyle(out, localized.style());
+            } else if (node instanceof BindingText binding) {
+                out.addProperty("type", "binding");
+                out.addProperty("source", binding.source().toString());
+                out.addProperty("format", binding.format());
+                out.addProperty("fallback", binding.fallback());
+                writeStyle(out, binding.style());
             } else if (node instanceof ParagraphBreak paragraph) {
                 out.addProperty("type", "paragraph");
                 out.addProperty("spacing", spacing(paragraph.spacing()));
@@ -146,6 +152,11 @@ public final class RichDocumentCodec {
                     yield new LocalizedText(id, string(node.get("key")), string(node.get("fallback")),
                             arguments, readStyle(node, numericFlags));
                 }
+                case "binding" -> {
+                    fields(node, Set.of("id", "type", "source", "format", "fallback", "style"));
+                    yield new BindingText(id, UiId.parse(string(node.get("source"))), string(node.get("format")),
+                            string(node.get("fallback")), readStyle(node, numericFlags));
+                }
                 case "paragraph" -> {
                     fields(node, Set.of("id", "type", "spacing"));
                     yield new ParagraphBreak(id, spacing(integer(node.get("spacing"))));
@@ -175,6 +186,7 @@ public final class RichDocumentCodec {
         if (style.equals(RichStyle.EMPTY)) return;
         var value = new JsonObject();
         if (style.color() != null) value.addProperty("color", style.color());
+        if (style.token() != null) value.addProperty("token", style.token().toString());
         if (style.font() != null) value.addProperty("font", RichTextInput.resource(style.font().toString()).toString());
         if (style.bold()) value.addProperty("bold", true);
         if (style.italic()) value.addProperty("italic", true);
@@ -190,9 +202,10 @@ public final class RichDocumentCodec {
         fields(style, STYLE_FIELDS);
         Integer color = style.has("color") ? integer(style.get("color")) : null;
         UiId font = style.has("font") ? RichTextInput.resource(string(style.get("font"))) : null;
+        UiId token = style.has("token") ? UiId.parse(string(style.get("token"))) : null;
         return new RichStyle(color, flag(style, "bold", numericFlags), flag(style, "italic", numericFlags),
                 flag(style, "underlined", numericFlags), flag(style, "strikethrough", numericFlags),
-                flag(style, "obfuscated", numericFlags), font);
+                flag(style, "obfuscated", numericFlags), font, token);
     }
 
     private static boolean flag(JsonObject style, String field, boolean numericFlags) {

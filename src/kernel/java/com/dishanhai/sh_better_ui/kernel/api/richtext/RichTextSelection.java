@@ -5,6 +5,7 @@ import com.dishanhai.sh_better_ui.kernel.api.UiId;
 import com.dishanhai.sh_better_ui.kernel.api.richtext.RichLayoutSnapshot.Fragment;
 
 import java.util.LinkedHashMap;
+import java.util.ArrayList;
 import java.util.Map;
 import java.util.Objects;
 
@@ -80,6 +81,41 @@ public record RichTextSelection(Position anchor, Position focus) {
             if (span != null) result.append(plain(node), span.start(), span.end());
         }
         return result.toString();
+    }
+
+    /** Keep the formatting and the logical order of the selected runs. */
+    public RichDocument slice(RichDocument resolved) {
+        var spans = spans(resolved);
+        var nodes = new ArrayList<InlineNode>(spans.size());
+        for (var node : resolved.nodes()) {
+            var span = spans.get(node.id());
+            if (span == null) continue;
+            nodes.add(node instanceof TextRun run
+                    ? new TextRun(run.id(), run.text().substring(span.start(), span.end()), run.style()) : node);
+        }
+        return new RichDocument(nodes);
+    }
+
+    /** Offset in the block's plain text, including inline alternatives and paragraph breaks. */
+    public static int offsetOf(RichDocument resolved, Position position) {
+        int index = indexOf(resolved, position);
+        int offset = position.offset();
+        for (int i = 0; i < index; i++) offset += plain(resolved.nodes().get(i)).length();
+        return offset;
+    }
+
+    /** Resolve a plain-text offset after reflow or a change in style run boundaries. */
+    public static Position positionAt(RichDocument resolved, int offset) {
+        if (offset < 0) return null;
+        for (var node : resolved.nodes()) {
+            int length = plain(node).length();
+            if (node instanceof TextRun run && offset <= length && isBoundary(run.text(), offset)) {
+                return new Position(run.id(), offset);
+            }
+            if (offset < length) return null;
+            offset -= length;
+        }
+        return null;
     }
 
     static int indexOf(RichDocument document, Position position) {

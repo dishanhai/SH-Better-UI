@@ -14,6 +14,7 @@ import com.dishanhai.sh_better_ui.kernel.api.ScopeHandle;
 import com.dishanhai.sh_better_ui.kernel.api.Subscription;
 import com.dishanhai.sh_better_ui.kernel.api.UIApis;
 import com.dishanhai.sh_better_ui.kernel.api.UiId;
+import com.dishanhai.sh_better_ui.kernel.api.richtext.BindingText;
 import com.dishanhai.sh_better_ui.kernel.api.richtext.ImageNode;
 import com.dishanhai.sh_better_ui.kernel.api.richtext.LocalizedText;
 import com.dishanhai.sh_better_ui.kernel.api.richtext.RichDocument;
@@ -22,6 +23,7 @@ import com.dishanhai.sh_better_ui.kernel.api.richtext.RichLayoutSnapshot;
 import com.dishanhai.sh_better_ui.kernel.api.richtext.RichLayoutSnapshot.Fragment;
 import com.dishanhai.sh_better_ui.kernel.api.richtext.RichLayoutSnapshot.Rect;
 import com.dishanhai.sh_better_ui.kernel.api.richtext.RichTextLayout;
+import com.dishanhai.sh_better_ui.kernel.api.richtext.RichTextContext;
 import com.dishanhai.sh_better_ui.kernel.api.richtext.RichTextSelection;
 import com.dishanhai.sh_better_ui.kernel.api.richtext.RichObjectNode;
 import com.dishanhai.sh_better_ui.kernel.api.richtext.TextRun;
@@ -88,6 +90,9 @@ public final class RichTextView implements Subscription {
     private final String readabilityPlacement;
     private long resourceVersion;
     private Prepared prepared;
+    private RichDocument contextSource;
+    private RichDocument contextDocument;
+    private RichTextContext contextSnapshot;
     private Painted painted;
     private RichTextSelection selection;
     private Map<UiId, RichTextSelection.Span> selectedSpans = Map.of();
@@ -175,25 +180,47 @@ public final class RichTextView implements Subscription {
 
     /** Measure before the visual layout resolves. The returned size can be used to arrange the host node. */
     public RichLayoutSnapshot prepare(RichDocument document, Font font, int maxWidth) {
-        return prepare(document, Map.of(), font, maxWidth);
+        return prepare(document, Map.of(), false, font, maxWidth);
+    }
+
+    /** Prepare a document with an explicitly supplied data and semantic-theme snapshot. */
+    public RichLayoutSnapshot prepare(RichDocument document, RichTextContext context, Font font, int maxWidth) {
+        return prepare(resolveContext(document, context), font, maxWidth);
+    }
+
+    /** Preserve native link and hover metadata while resolving bindings in mixed documents. */
+    public RichLayoutSnapshot prepare(RichTextComponents.Snapshot component, RichTextContext context, Font font, int maxWidth) {
+        return prepare(resolveContext(component.document(), context), component.nativeStyles(), component.visualOrder(), font, maxWidth);
+    }
+
+    private RichDocument resolveContext(RichDocument document, RichTextContext context) {
+        requireActive();
+        Objects.requireNonNull(document, "document");
+        Objects.requireNonNull(context, "context");
+        if (document != contextSource || !context.equals(contextSnapshot)) {
+            contextDocument = context.resolve(document);
+            contextSource = document;
+            contextSnapshot = context;
+        }
+        return contextDocument;
     }
 
     /** Keep native styles (including trusted metadata) from the Component adapter. */
     public RichLayoutSnapshot prepare(RichTextComponents.Snapshot component, Font font, int maxWidth) {
-        return prepare(component.document(), component.nativeStyles(), font, maxWidth);
+        return prepare(component.document(), component.nativeStyles(), component.visualOrder(), font, maxWidth);
     }
 
-    private RichLayoutSnapshot prepare(RichDocument document, Map<UiId, Style> styles, Font font, int maxWidth) {
+    private RichLayoutSnapshot prepare(RichDocument document, Map<UiId, Style> styles, boolean visualOrder, Font font, int maxWidth) {
         requireActive();
         Objects.requireNonNull(document, "document");
         Objects.requireNonNull(font, "font");
         var language = Language.getInstance();
         if (prepared == null || prepared.metrics().font() != font || prepared.maxWidth() != maxWidth
                 || prepared.language() != language || !prepared.source().equals(document)
-                || !prepared.metrics().styles().equals(styles)) {
+                || !prepared.metrics().styles().equals(styles) || prepared.metrics().visualOrder() != visualOrder) {
             boolean changed = prepared == null || prepared.language() != language || !prepared.source().equals(document);
             var resolved = changed ? resolve(document) : prepared.document();
-            var metrics = new VanillaFont(font, styles, new HashMap<>());
+            var metrics = new VanillaFont(font, styles, new HashMap<>(), 0, visualOrder);
             var layout = RichTextLayout.layout(resolved, maxWidth, metrics);
             painted = null;
             sequences.clear();
@@ -371,7 +398,7 @@ public final class RichTextView implements Subscription {
 
     public Optional<RichTextSelection.Position> caretAt(double guiX, double guiY) {
         return currentPainted().flatMap(frame -> hit(frame, guiX, guiY)
-                .filter(fragment -> fragment.node() instanceof TextRun && !needsBidi(fragment.text()))
+                .filter(fragment -> fragment.node() instanceof TextRun && prepared.metrics().supportsCaret(fragment.text()))
                 .map(fragment -> RichTextSelection.caret(fragment,
                         local(frame.presentation().localToGui(), guiX, guiY).x(), prepared.metrics())));
     }
@@ -386,7 +413,7 @@ public final class RichTextView implements Subscription {
             return lines.stream().flatMap(line -> line.fragments().stream())
                     .filter(fragment -> fragment.node() instanceof TextRun)
                     .min(Comparator.comparingDouble(fragment -> distanceFromText(fragment.bounds(), point.x())))
-                    .filter(fragment -> !needsBidi(fragment.text()))
+                    .filter(fragment -> prepared.metrics().supportsCaret(fragment.text()))
                     .map(fragment -> RichTextSelection.caret(fragment, point.x(), prepared.metrics()));
         });
     }
@@ -465,6 +492,9 @@ public final class RichTextView implements Subscription {
         RenderSystem.assertOnRenderThread();
         interaction.cancel();
         prepared = null;
+        contextSource = null;
+        contextDocument = null;
+        contextSnapshot = null;
         painted = null;
         sequences.clear();
         clearSelection();
@@ -621,7 +651,7 @@ public final class RichTextView implements Subscription {
     private void paintSelection(GuiGraphics graphics, VanillaFont metrics, TextRun run, Fragment fragment,
                                 RichTextEffects.Sample effects) {
         var span = selectedSpans.get(run.id());
-        if (span == null || needsBidi(fragment.text())) return;
+        if (span == null || !metrics.supportsCaret(fragment.text())) return;
         int start = Math.max(0, span.start() - fragment.textOffset());
         int end = Math.min(fragment.text().length(), span.end() - fragment.textOffset());
         if (start >= end) return;
@@ -652,7 +682,7 @@ public final class RichTextView implements Subscription {
                 image.textureWidth(), image.textureHeight());
     }
 
-    private static void paintPlaceholder(GuiGraphics graphics, Font font, Rect box, String altText) {
+    static void paintPlaceholder(GuiGraphics graphics, Font font, Rect box, String altText) {
         int left = box.x(), top = box.y(), right = left + box.width(), bottom = top + box.height();
         graphics.fill(left, top, right, bottom, 0xffad526a);
         if (box.width() <= 2 || box.height() <= 2) return;
@@ -669,37 +699,45 @@ public final class RichTextView implements Subscription {
         return FormattedCharSequence.forward(text, Style.EMPTY);
     }
 
-    private static RichDocument resolve(RichDocument source) {
-        if (source.nodes().stream().noneMatch(LocalizedText.class::isInstance)) return source;
+    static RichDocument resolve(RichDocument source) {
+        if (source.nodes().stream().noneMatch(node -> node instanceof LocalizedText || node instanceof BindingText)) return source;
         var nodes = new ArrayList<>(source.nodes());
         nodes.replaceAll(node -> node instanceof LocalizedText text
-                ? new TextRun(text.id(), RichTextComponents.localized(text).getString(), text.style()) : node);
+                ? new TextRun(text.id(), RichTextComponents.localized(text).getString(), text.style())
+                : node instanceof BindingText binding ? binding.fallbackRun() : node);
         return new RichDocument(nodes);
     }
 
-    private static boolean needsBidi(String text) {
+    static boolean needsBidi(String text) {
         for (int i = 0; i < text.length(); i++) {
             if (text.charAt(i) >= 0x0590) return Bidi.requiresBidi(text.toCharArray(), 0, text.length());
         }
         return false;
     }
 
-    private record VanillaFont(Font font, Map<UiId, Style> styles, Map<ResourceLocation, Boolean> fontResources)
+    record VanillaFont(Font font, Map<UiId, Style> styles, Map<ResourceLocation, Boolean> fontResources,
+                       int leading, boolean visualOrder)
             implements RichTextLayout.FontMetrics {
+        VanillaFont(Font font, Map<UiId, Style> styles, Map<ResourceLocation, Boolean> fontResources) {
+            this(font, styles, fontResources, 0, false);
+        }
+
         @Override public int ascent() { return font.lineHeight - 2; }
-        @Override public int descent() { return 2; }
+        @Override public int descent() { return 2 + leading; }
         @Override public int width(String text) { return font.width(plain(text)); }
         @Override public int width(TextRun run, String text) { return font.width(sequence(run, text)); }
 
         FormattedCharSequence sequence(TextRun run, String text) {
             var style = style(run);
             var fontId = style.getFont();
-            if (!fontId.equals(Style.DEFAULT_FONT) && !fontResources.computeIfAbsent(fontId, VanillaFont::fontExists)) {
+            if (!visualOrder && !fontId.equals(Style.DEFAULT_FONT) && !fontResources.computeIfAbsent(fontId, VanillaFont::fontExists)) {
                 style = style.withFont(Style.DEFAULT_FONT);
             }
-            return needsBidi(text) ? Language.getInstance().getVisualOrder(FormattedText.of(text, style))
+            return !visualOrder && needsBidi(text) ? Language.getInstance().getVisualOrder(FormattedText.of(text, style))
                     : FormattedCharSequence.forward(text, style);
         }
+
+        boolean supportsCaret(String text) { return visualOrder || !needsBidi(text); }
 
         Style style(TextRun run) {
             var nativeStyle = styles.get(run.id());

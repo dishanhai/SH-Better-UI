@@ -28,6 +28,7 @@ final class RichTextEditorProperties {
     }
 
     private final InlineNode source;
+    private UiId token;
     private final Map<Field, String> original = new EnumMap<>(Field.class);
     private final Map<Field, String> values = new EnumMap<>(Field.class);
     private final EnumSet<Flag> originalFlags = EnumSet.noneOf(Flag.class);
@@ -88,6 +89,7 @@ final class RichTextEditorProperties {
     private int number(Field field) { return Integer.parseInt(get(field).trim()); }
 
     private void readStyle(RichStyle style) {
+        token = style.token();
         original.put(Field.COLOR, style.color() == null ? "" : String.format(Locale.ROOT, "#%06x", style.color()));
         original.put(Field.FONT, style.font() == null ? "" : style.font().toString());
         if (style.bold()) originalFlags.add(Flag.BOLD);
@@ -104,6 +106,6 @@ final class RichTextEditorProperties {
         String font = get(Field.FONT).trim();
         return new RichStyle(rgb.isEmpty() ? null : Integer.parseInt(rgb, 16), enabled(Flag.BOLD), enabled(Flag.ITALIC),
                 enabled(Flag.UNDERLINED), enabled(Flag.STRIKETHROUGH), enabled(Flag.OBFUSCATED),
-                font.isEmpty() ? null : UiId.parse(font));
+                font.isEmpty() ? null : UiId.parse(font), token);
     }
 }

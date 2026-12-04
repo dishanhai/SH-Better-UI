@@ -11,6 +11,7 @@ import java.util.BitSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
+import java.util.function.ToIntFunction;
 import java.util.regex.Pattern;
 
 /** Measures and places the contents of one rich text box; its parent UUK layout places the box. */
@@ -35,6 +36,7 @@ public final class RichTextLayout {
         var flow = new Flow(maxWidth, font);
         for (var node : document.nodes()) {
             if (node instanceof TextRun run) flow.text(run);
+            else if (node instanceof BindingText binding) flow.text(binding.fallbackRun());
             else if (node instanceof LocalizedText text) flow.text(new TextRun(text.id(), text.fallback(), text.style()));
             else if (node instanceof ImageNode image) {
                 flow.object(image, image.intrinsicWidth(), image.intrinsicHeight(), flow.fontHeight);
@@ -50,6 +52,21 @@ public final class RichTextLayout {
         }
         if (!flow.pending.isEmpty() || flow.afterHardBreak) flow.finishLine(false);
         return new RichLayoutSnapshot(maxWidth, flow.y, flow.lines);
+    }
+
+    /** Truncate a single line on an extended grapheme boundary using the same metrics as its host. */
+    public static String ellipsize(String text, String suffix, int maxWidth, ToIntFunction<String> measure) {
+        if (maxWidth <= 0) return "";
+        if (measure.applyAsInt(text) <= maxWidth) return text;
+        if (measure.applyAsInt(suffix) > maxWidth) return "";
+        var ends = RichTextGraphemes.ends(text);
+        int low = 0, high = ends.length;
+        while (low + 1 < high) {
+            int middle = (low + high) >>> 1;
+            if (measure.applyAsInt(text.substring(0, ends[middle - 1]) + suffix) <= maxWidth) low = middle;
+            else high = middle;
+        }
+        return low == 0 ? suffix : text.substring(0, ends[low - 1]) + suffix;
     }
 
     private record Pending(InlineNode node, String text, int width, int height, int textOffset) {}
