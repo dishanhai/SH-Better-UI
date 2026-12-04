@@ -182,6 +182,7 @@ sourceSets.main {
     kotlin.srcDirs 'src/muonium/kotlin', 'src/muonium-forge/kotlin', 'src/uuk-muonium/kotlin'
     resources.srcDirs 'src/muonium/resources', 'src/muonium-forge/resources', 'src/uuk-muonium/resources'
 }
+sourceSets.test.java.srcDir 'src/forgeTest/java'
 mixin { add sourceSets.main, 'muonium.refmap.json' }
 // MixinGradle attaches its refmap task to every Jar, including the Rhino
 // relocation input to compileJava. That archive contains no mod mixins.
