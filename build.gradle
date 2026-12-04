@@ -200,7 +200,15 @@ tasks.withType(JavaExec).matching { it.name in ['runClient', 'runServer'] }.conf
     }
 }
 
+// Forge ships no text faces; symbol fonts remain in the separate Muonium assets.
+def builtinUiFaces = ['sh_music_sans_medium.ttf', 'sh_music_sans_semibold.ttf', 'sh_sans_ui.ttf', 'sh_sans_ui_semibold.ttf']
 processResources {
+    exclude builtinUiFaces.collect { "assets/sh_better_ui/font/${it}" }
+    doLast {
+        ['mp_ui', 'mp_ui_semibold', 'music_ui', 'music_ui_semibold'].each { name ->
+            new File(destinationDir, "assets/sh_better_ui/font/${name}.json").setText('{"providers":[{"type":"reference","id":"minecraft:default"}]}', 'UTF-8')
+        }
+    }
     from('artwork/visual-icons') {
         include('*.svg')
         into('assets/sh_better_ui/visual_icons')
@@ -260,6 +268,9 @@ tasks.register('verifyLibraryJar') {
             fileTree('artwork/visual-icons').matching { include '*.svg' }.files.each { master ->
                 if (zip.getEntry("assets/sh_better_ui/visual_icons/${master.name}") == null)
                     throw new GradleException("Missing SVG icon source: ${master.name}")
+            }
+            if (builtinUiFaces.any { zip.getEntry("assets/sh_better_ui/font/${it}") != null }) {
+                throw new GradleException('Forge JAR must not bundle UI text faces')
             }
             if (zip.getEntry('META-INF/jarjar/jsvg-2.2.0.jar') == null)
                 throw new GradleException('Missing bundled JSVG runtime')

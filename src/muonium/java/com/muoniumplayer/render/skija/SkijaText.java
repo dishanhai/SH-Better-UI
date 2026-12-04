@@ -2,6 +2,7 @@ package com.muoniumplayer.render.skija;
 
 import io.github.humbleui.skija.Data;
 import io.github.humbleui.skija.FontMgr;
+import io.github.humbleui.skija.FontStyle;
 import io.github.humbleui.skija.Typeface;
 
 import java.util.IdentityHashMap;
@@ -28,6 +29,13 @@ public final class SkijaText {
     private static final Map<java.awt.Font, byte[]> SOURCE_BYTES = new IdentityHashMap<>();
     /** Font 实例 → 已构造的 Typeface。 */
     private static final Map<java.awt.Font, Typeface> TYPEFACES = new IdentityHashMap<>();
+
+    private static final java.util.Set<java.awt.Font> SYSTEM_TEXT_FALLBACKS =
+            java.util.Collections.newSetFromMap(new IdentityHashMap<>());
+
+    public static void registerSystemTextFallback(java.awt.Font font) {
+        SYSTEM_TEXT_FALLBACKS.add(font);
+    }
 
     private SkijaText() {
     }
@@ -88,6 +96,15 @@ public final class SkijaText {
         Typeface cached = TYPEFACES.get(awtFont);
         if (cached != null) {
             return cached;
+        }
+        if (SYSTEM_TEXT_FALLBACKS.contains(awtFont) && SkijaNatives.ensureLoaded()) {
+            FontMgr fonts = FontMgr.getDefault();
+            FontStyle style = awtFont.isBold() ? FontStyle.BOLD : FontStyle.NORMAL;
+            Typeface face = fonts.matchFamilyStyle("PingFang SC", style);
+            if (face == null) face = fonts.matchFamilyStyleCharacter("sans-serif", style, new String[]{"zh-Hans"}, 0x4e2d);
+            if (face == null) face = fonts.matchFamilyStyleCharacter("sans-serif", style, new String[0], 'A');
+            if (face != null) TYPEFACES.put(awtFont, face);
+            return face;
         }
         byte[] bytes = SOURCE_BYTES.get(awtFont);
         if (bytes == null) {

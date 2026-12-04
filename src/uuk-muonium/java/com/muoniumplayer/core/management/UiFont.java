@@ -7,7 +7,7 @@ import java.io.File;
  *
  * <p>只描述「有哪些可选」，不碰加载与生效——那些在 {@link UiFontLibrary} 里。分成三种来源：</p>
  * <ul>
- *   <li>{@link Origin#BUILTIN}：随 mod 打包的 SF Pro + 苹方，永远可用，是所有回退的终点；</li>
+ *   <li>{@link Origin#BUILTIN}：按当前机器选择的默认字体；</li>
  *   <li>{@link Origin#SYSTEM}：系统里装着的字体族。<b>不落到文件</b>——Windows 上 Skia 的默认
  *       {@code FontMgr} 就是 DirectWrite，按族名要 typeface 即可，用不着知道字体文件在哪；</li>
  *   <li>{@link Origin#EXTERNAL}：{@code config/muonium/fonts/} 里的字体文件，用户自己丢进去的
@@ -27,7 +27,7 @@ public final class UiFont {
 
     /** 内置字体这一项是常量：它不需要枚举、不会失效，也是「恢复默认」的目标。 */
     public static final UiFont BUILTIN =
-            new UiFont(Origin.BUILTIN, "builtin", "内置字体", null, null).mark(true, true, true);
+            new UiFont(Origin.BUILTIN, "builtin", "默认字体", null, null).mark(true, true, true);
 
     private final Origin origin;
     private final String id;
@@ -116,7 +116,7 @@ public final class UiFont {
     /** 列表行第二行的说明：字重与字符覆盖，都是「选了会不会出乎意料」的信息。 */
     public String describe() {
         if (origin == Origin.BUILTIN) {
-            return "SF Pro + 苹方，随 mod 打包";
+            return "Windows 优先使用微软雅黑，缺字或不可用时回退";
         }
         StringBuilder text = new StringBuilder();
         text.append(cjk ? "含中文" : "无中文（中文走内置字体）");

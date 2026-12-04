@@ -76,8 +76,8 @@ public final class UiFontLibrary {
 
     private static final Gson GSON = new Gson();
 
-    /** 首选的首次运行系统字体；不可用时回退到内置字体。 */
-    private static final String DEFAULT_FONT_ID = "system:思源黑体";
+    /** 默认项由 FontManager 按当前机器选择，不把系统字体写成用户显式偏好。 */
+    private static final String DEFAULT_FONT_ID = UiFont.BUILTIN.getId();
 
     private static volatile State state = State.IDLE;
     /** 系统字体 + 外部字体，已按显示名排好序。内置那一项不在里面，界面单独列在最前。 */
@@ -162,8 +162,6 @@ public final class UiFontLibrary {
         } catch (Throwable failure) {
             return;
         }
-        // 没有持久化选择意味着首次运行：尝试首选系统字体，但如果本机没有该字体也绝不能
-        // 导致启动失败。显式选择的内置字体保持为内置字体。
         if (savedId == null || savedId.isEmpty()) {
             savedId = DEFAULT_FONT_ID;
         }
@@ -312,7 +310,7 @@ public final class UiFontLibrary {
         wiredRegularAwt = null;
         wiredBoldAwt = null;
         active = UiFont.BUILTIN;
-        status = "已回到内置字体";
+        status = "已恢复默认字体";
         statusBad = false;
         save(UiFont.BUILTIN);
         try {

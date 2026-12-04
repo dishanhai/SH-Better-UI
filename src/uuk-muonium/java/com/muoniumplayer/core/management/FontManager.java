@@ -552,6 +552,12 @@ public class FontManager extends AbstractManager {
         return fonts.computeIfAbsent(path, p -> {
             try {
                 byte[] data = readFontBytes(p);
+                if (data.length == 0 && p.startsWith("/assets/sh_better_ui/font/")) {
+                    boolean bold = p.equals(builtinMainPath(true)) || p.equals(builtinFallbackPath(true));
+                    Font font = new Font(Font.DIALOG, bold ? Font.BOLD : Font.PLAIN, 12);
+                    com.muoniumplayer.render.skija.SkijaText.registerSystemTextFallback(font);
+                    return font;
+                }
                 Font font = Font.createFont(Font.TRUETYPE_FONT, new java.io.ByteArrayInputStream(data));
                 // 同一份字节既给 AWT（墨迹度量还在用它）也给 Skia（真正的光栅化）。
                 // 必须在这里登记：AWT 的 Font 对象拿不回字体文件的字节，
@@ -570,7 +576,71 @@ public class FontManager extends AbstractManager {
      * {@link FontAssetDownload} 装好的全量版；没有再读主包 classpath（精简子集）。
      * 判据只看字节数是否等于钉住的全量值，sha256 在下载时已校验，启动路径不重算。
      */
+    public static java.nio.file.Path localPingFangFile() {
+        String local = System.getenv("LOCALAPPDATA");
+        if (local == null) return null;
+        var file = java.nio.file.Path.of(local, "Microsoft", "Windows", "Fonts", "PingFangSC-Regular.otf");
+        return java.nio.file.Files.isRegularFile(file) ? file : null;
+    }
+
+    private static final class LocalPingFang {
+        static final byte[] BYTES = read();
+        private static byte[] read() {
+            var file = localPingFangFile();
+            try {
+                return file == null ? new byte[0] : java.nio.file.Files.readAllBytes(file);
+            } catch (java.io.IOException unavailable) {
+                return new byte[0];
+            }
+        }
+    }
+
+    private static final String BUNDLED_PING_FANG = "/assets/sh_better_ui/font/PingFangSC-Regular.otf";
+
+    private static final class WindowsTextFonts {
+        private static final String root = System.getenv("WINDIR");
+        private static final java.nio.file.Path directory = root == null ? null : java.nio.file.Path.of(root, "Fonts");
+        static final byte[] REGULAR = read("msyh.ttc");
+        static final byte[] BOLD = read("msyhbd.ttc");
+
+        private static byte[] read(String name) {
+            if (directory == null) return new byte[0];
+            try {
+                return java.nio.file.Files.readAllBytes(directory.resolve(name));
+            } catch (java.io.IOException unavailable) {
+                return new byte[0];
+            }
+        }
+    }
+
+    private static final class BundledPingFang {
+        static final byte[] BYTES = read();
+
+        private static byte[] read() {
+            try (InputStream in = FontManager.class.getResourceAsStream(BUNDLED_PING_FANG)) {
+                return readAll(in);
+            } catch (java.io.IOException unavailable) {
+                return new byte[0];
+            }
+        }
+    }
+
+    private static byte[] defaultUiFontBytes(String path) {
+        boolean main = path.equals(builtinMainPath(false)) || path.equals(builtinMainPath(true));
+        if (main) {
+            if (path.equals(builtinMainPath(true)) && WindowsTextFonts.BOLD.length != 0) {
+                return WindowsTextFonts.BOLD;
+            }
+            if (WindowsTextFonts.REGULAR.length != 0) return WindowsTextFonts.REGULAR;
+        }
+        return BundledPingFang.BYTES.length != 0 ? BundledPingFang.BYTES : LocalPingFang.BYTES;
+    }
+
     private static byte[] readFontBytes(String path) throws java.io.IOException {
+        if (path.startsWith("/assets/sh_better_ui/font/")) {
+            byte[] preferred = defaultUiFontBytes(path);
+            if (preferred.length != 0) return preferred;
+        }
         String fileName = path.substring(path.lastIndexOf('/') + 1);
         long pinned = FontServices.Host.get().pinnedBytes(fileName);
         if (pinned > 0) {
