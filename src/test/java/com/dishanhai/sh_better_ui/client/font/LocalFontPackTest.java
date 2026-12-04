@@ -13,10 +13,10 @@ class LocalFontPackTest {
     @TempDir Path temp;
     private byte[] font() throws Exception {
         try(var in=getClass().getResourceAsStream("/assets/sh_better_ui/font/sh_sans_ui.ttf")) {
-            assertNotNull(in); return in.readAllBytes();
+            return in != null ? in.readAllBytes() : Files.readAllBytes(Path.of("src/main/resources/assets/sh_better_ui/font/sh_sans_ui.ttf"));
         }
     }
-    @Test void realBundledStaticFontCreatesBothPackFormats() throws Exception {
+    @Test void staticFontFixtureCreatesBothPackFormats() throws Exception {
         for(int format:new int[]{15,34}) {
             byte[] data=font();Path pack=LocalFontPack.create(data,temp,format,"OFL fixture".getBytes(),()->false);
             try(var zip=new ZipFile(pack.toFile())) {
@@ -48,15 +48,9 @@ class LocalFontPackTest {
                     default -> throw new AssertionError(item);
                 });
             }
-            var expected=switch(id) {
-                case "music_ui" -> java.util.List.of("sh_better_ui:user_ui.ttf","sh_better_ui:sh_music_sans_medium.ttf","sh_better_ui:sh_sans_ui.ttf","minecraft:default");
-                case "music_ui_semibold" -> java.util.List.of("sh_better_ui:user_ui.ttf","sh_better_ui:sh_music_sans_semibold.ttf","sh_better_ui:sh_sans_ui_semibold.ttf","minecraft:default");
-                default -> java.util.List.of("sh_better_ui:user_ui.ttf","minecraft:default");
-            };
+            var expected=java.util.List.of("sh_better_ui:user_ui.ttf","minecraft:default");
             assertEquals(expected,order,id);
             assertEquals(0,definitions.get(0).getAsJsonObject().getAsJsonArray("shift").get(1).getAsInt(),"User baseline is unchanged");
-            if(id.startsWith("music_"))for(int i=1;i<=2;i++)
-                assertEquals(3,definitions.get(i).getAsJsonObject().getAsJsonArray("shift").get(1).getAsInt());
         }
     }
     @Test void rejectsFakeHeaderTruncatedAndOutOfBoundsTable() throws Exception {

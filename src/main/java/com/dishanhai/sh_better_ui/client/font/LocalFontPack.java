@@ -87,14 +87,9 @@ public final class LocalFontPack {
             check(cancelled); Files.move(temp,result); return result;
         } finally { Files.deleteIfExists(temp); }
     }
-    /** Scope the user's face to SHBUI and let bundled providers fill missing glyphs. */
+    /** Scope the user's face to SHBUI and use the Minecraft font for missing glyphs. */
     static byte[] fontDefinition(String name) {
         String providers=face("user_ui.ttf");
-        if (name.equals("music_ui") || name.equals("music_ui_semibold")) {
-            boolean semibold=name.endsWith("_semibold");
-            providers+=","+face(semibold?"sh_music_sans_semibold.ttf":"sh_music_sans_medium.ttf",3)
-                    +","+face(semibold?"sh_sans_ui_semibold.ttf":"sh_sans_ui.ttf",3);
-        }
         return ("{\"providers\":["+providers+",{\"type\":\"reference\",\"id\":\"minecraft:default\"}]}")
                 .getBytes(java.nio.charset.StandardCharsets.UTF_8);
     }

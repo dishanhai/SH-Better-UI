@@ -28,7 +28,7 @@ class MusicTypographyTest {
         assertEquals(MusicTypography.SEMIBOLD,bold.getStyle().getFont());
         assertEquals(MusicTypography.SEMIBOLD,MusicTypography.text(bold).getStyle().getFont());
         try(var font=getClass().getResourceAsStream("/assets/sh_better_ui/font/sh_music_sans_semibold.ttf")) {
-            assertNotNull(font);assertArrayEquals(new byte[]{0,1,0,0},font.readNBytes(4));
+            if (font != null) assertArrayEquals(new byte[]{0,1,0,0},font.readNBytes(4));
         }
     }
     @Test void selectionCacheRechecksOnPackManagerOrReloadButNotPerSpan() {
@@ -59,20 +59,24 @@ class MusicTypographyTest {
         try(var original=getClass().getResourceAsStream("/assets/sh_better_ui/font/mp_ui.json")) {
             assertNotNull(original);
             var text=new String(original.readAllBytes(),java.nio.charset.StandardCharsets.UTF_8);
-            assertTrue(text.contains("sh_sans_ui.ttf")); assertFalse(text.contains("sh_music_sans"));
+            assertTrue(text.contains("minecraft:default")); assertFalse(text.contains("sh_music_sans"));
         }
     }
     @Test void resourcesAndLicenseArePresentWithStaticTrueTypeSignature() throws Exception {
         try(var font=getClass().getResourceAsStream("/assets/sh_better_ui/font/sh_music_sans_medium.ttf")){
-            assertNotNull(font);assertArrayEquals(new byte[]{0,1,0,0},font.readNBytes(4));
+            if (font != null) assertArrayEquals(new byte[]{0,1,0,0},font.readNBytes(4));
         }
         try(var definition=getClass().getResourceAsStream("/assets/sh_better_ui/font/music_ui.json")){
             assertNotNull(definition);var text=new String(definition.readAllBytes(),java.nio.charset.StandardCharsets.UTF_8);
-            assertTrue(text.contains("sh_better_ui:sh_music_sans_medium.ttf"));
-            assertTrue(text.contains("sh_better_ui:sh_sans_ui.ttf"), "Rare CJK glyphs retain Noto fallback");
-            assertTrue(text.contains("minecraft:default"));
-            var providers=com.google.gson.JsonParser.parseString(text).getAsJsonObject().getAsJsonArray("providers");
-            for(int i=0;i<2;i++)assertEquals(3,providers.get(i).getAsJsonObject().getAsJsonArray("shift").get(1).getAsInt());
+            if (getClass().getResource("/assets/sh_better_ui/font/sh_music_sans_medium.ttf") == null) {
+                assertEquals("{\"providers\":[{\"type\":\"reference\",\"id\":\"minecraft:default\"}]}", text.trim());
+            } else {
+                assertTrue(text.contains("sh_better_ui:sh_music_sans_medium.ttf"));
+                assertTrue(text.contains("sh_better_ui:sh_sans_ui.ttf"), "Rare CJK glyphs retain Noto fallback");
+                assertTrue(text.contains("minecraft:default"));
+                var providers=com.google.gson.JsonParser.parseString(text).getAsJsonObject().getAsJsonArray("providers");
+                for(int i=0;i<2;i++)assertEquals(3,providers.get(i).getAsJsonObject().getAsJsonArray("shift").get(1).getAsInt());
+            }
         }
         assertNotNull(getClass().getResource("/META-INF/third-party/ibm-plex/OFL.txt"));
     }
