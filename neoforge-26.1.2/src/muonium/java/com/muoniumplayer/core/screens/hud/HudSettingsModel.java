@@ -1351,7 +1351,7 @@ public final class HudSettingsModel {
                                                 HudConfig.dynamicIslandEnabled = !HudConfig.dynamicIslandEnabled;
                                                 saveNow();
                                             }
-                                        }),
+                                        }).withToggleDefault(false),
                                 quickIslandStyle,
                                 slider(HudSetting.DYNAMIC_ISLAND_SCALE, "胶囊整体大小。",
                                         () -> HudConfig.dynamicIslandEnabled),
