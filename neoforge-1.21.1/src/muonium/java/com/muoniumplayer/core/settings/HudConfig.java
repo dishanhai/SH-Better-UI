@@ -476,7 +476,7 @@ public final class HudConfig {
     public static float spectrumOpacity = .58f;
     public static float spectrumHeight = 1.0f;
 
-    public static boolean dynamicIslandEnabled = true;
+    public static boolean dynamicIslandEnabled = false;
     public static float dynamicIslandScale = 0.88f;
     /**
      * 岛顶部相对默认位置的偏移（布局像素）。0 = 距屏顶 6（回弹样式 7）的历史默认；
@@ -866,7 +866,7 @@ public final class HudConfig {
 
     /** 恢复全局下载灵动岛外观。 */
     public static void resetDynamicIslandAppearance() {
-        dynamicIslandEnabled = true;
+        dynamicIslandEnabled = false;
         dynamicIslandScale = 0.88f;
         dynamicIslandY = 0.0f;
         dynamicIslandTextScale = 1.0f;
