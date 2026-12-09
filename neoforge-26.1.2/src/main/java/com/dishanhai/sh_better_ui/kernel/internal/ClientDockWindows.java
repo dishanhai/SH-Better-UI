@@ -51,6 +51,12 @@ final class ClientDockWindows implements WindowService, DockService {
         var window = new Window(module, owner, spec, key);
         windows.put(spec.id(), window);
         window.lifetime = host.onScopeClose(owned, window::close);
+        window.grantWatch = host.onGrantChange(access, () -> {
+            if (window.isOpen() && (!access.decision(UIPermission.REGISTER_RENDER_PASS, owned).allowed()
+                    || !access.decision(UIPermission.CAPTURE_INPUT, owned).allowed()
+                    || !access.decision(UIPermission.BLOCK_VANILLA_INPUT, owned).allowed()
+                    || (spec.persistent() && !access.decision(UIPermission.MODIFY_GLOBAL_CONFIG, owned).allowed()))) window.close();
+        });
         return window;
     }
     @Override public Optional<MiniWindowHandle> find(ModuleContext owner, UiId id) {
@@ -297,12 +303,17 @@ final class ClientDockWindows implements WindowService, DockService {
             previousFocus = surface.getFocused(); surface.setFocused(null);
         }
         focused = next;
-        if (previous != null) {previous.contentFocus(false);previous.holdHoverClock();}
-        if (next != null && next.progress > .98f) next.contentFocus(true);
-        if (next == null && surface != null && surface == NativePort.screen(Minecraft.getInstance())) {
-            if (previousFocus != null && surface.children().contains(previousFocus)) surface.setFocused(previousFocus);
+        try {
+            if (previous != null) { previous.contentFocus(false); previous.holdHoverClock(); }
+            if (next != null && next.progress > .98f) next.contentFocus(true);
+        } finally {
+            if (next == null) {
+                var restore = previousFocus;
+                previousFocus = null;
+                if (restore != null && surface != null && surface == NativePort.screen(Minecraft.getInstance())
+                        && surface.children().contains(restore)) surface.setFocused(restore);
+            }
         }
-        if (next == null) previousFocus = null;
     }
     private void cancelGesture() {
         if (gesture != null) { gesture.window.placement = gesture.before; gesture.window.holdHoverClock(); gesture = null; }
@@ -327,7 +338,7 @@ final class ClientDockWindows implements WindowService, DockService {
 
     private final class Window implements MiniWindowHandle {
         final ModuleContext module; final Screen owner; final MiniWindowSpec spec; final ConfigKey<WindowPlacement> stored;
-        WindowPlacement placement; Subscription lifetime; WindowContent content; DockLayoutSnapshot.Entry geometry;
+        boolean closing; WindowPlacement placement; Subscription lifetime; Runnable grantWatch; WindowContent content; DockLayoutSnapshot.Entry geometry;
         final DockHover hover=new DockHover(); final IndicatorRenderer indicator;
         final InterruptibleAnimation spring;
         boolean expanded, hovered, contentFocused, indicatorFailed; float progress, from; long changed; int z;
@@ -412,11 +423,22 @@ final class ClientDockWindows implements WindowService, DockService {
             return Optional.of(new WindowSnapshot(presented.version(),geometry,body(),spring!=null&&spring.running()?(expanded?CollapseState.EXPANDING:CollapseState.COLLAPSING):progress==0?CollapseState.COLLAPSED:progress==1?CollapseState.EXPANDED:expanded?CollapseState.EXPANDING:CollapseState.COLLAPSING,progress,expanded,hovered,this==focused,this==captured||gesture!=null&&gesture.window==this));
         }
         @Override public void close() {
-            host.assertOwner(); if(!isOpen())return;
-            if(captured==this || gesture!=null&&gesture.window==this)cancelGesture();
-            if(focused==this)focus(null);
-            windows.remove(id()); if(spring!=null)spring.close(); if(lifetime!=null)lifetime.close();
-            if(content!=null){var old=content;content=null;old.close();}
+            host.assertOwner();
+            if (!isOpen() || closing) return;
+            closing = true;
+            try {
+                try {
+                    if (captured == this || gesture != null && gesture.window == this) cancelGesture();
+                } finally {
+                    if (focused == this) focus(null);
+                }
+            } finally {
+                windows.remove(id(), this);
+                if (grantWatch != null) grantWatch.run();
+                if (lifetime != null) lifetime.close();
+                if (spring != null) spring.close();
+                if (content != null) { var old = content; content = null; old.close(); }
+            }
         }
     }
 

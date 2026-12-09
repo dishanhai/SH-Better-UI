@@ -45,6 +45,10 @@ final class ClientHud implements HudService {
         access.require(UIPermission.REGISTER_RENDER_PASS, scope);
         var entry = new Mount(++nextMount, module, scope, Objects.requireNonNull(draw));
         entry.lifetime = host.onScopeClose(scope, () -> remove(entry));
+        entry.grantWatch = host.onGrantChange(access, () -> {
+            entry.allowed = access.decision(UIPermission.REGISTER_RENDER_PASS, scope).allowed();
+            if (!entry.allowed) panels.keySet().removeIf(id -> id.mount == entry.id);
+        });
         mounts.add(entry);
         return () -> { host.assertOwner(); remove(entry); };
     }
@@ -52,6 +56,7 @@ final class ClientHud implements HudService {
     private void remove(Mount mount) {
         if (!mounts.remove(mount)) return;
         mount.lifetime.close();
+        mount.grantWatch.run();
         panels.keySet().removeIf(id -> id.mount == mount.id);
     }
 
@@ -63,8 +68,7 @@ final class ClientHud implements HudService {
         long now = host.nowNanos();
         panels.values().removeIf(panel -> now - panel.seen >= IDLE_NANOS);
         for (var mount : List.copyOf(mounts)) {
-            if (!mount.scope.isOpen() || !mounts.contains(mount) ||
-                    !host.moduleAccess(mount.module).decision(UIPermission.REGISTER_RENDER_PASS, mount.scope).allowed()) continue;
+            if (!mount.allowed || !mount.scope.isOpen() || !mounts.contains(mount)) continue;
             active = mount;
             current = new Frame(graphics, UiPreferences.configured(), partialTick);
             graphics.pose().pushMatrix();
@@ -122,6 +126,8 @@ final class ClientHud implements HudService {
         final ScopeLifecycle.Scope scope;
         final Consumer<Frame> draw;
         com.dishanhai.sh_better_ui.kernel.api.Subscription lifetime;
+        Runnable grantWatch;
+        boolean allowed = true;
 
         Mount(long id, ModuleContext module, ScopeLifecycle.Scope scope, Consumer<Frame> draw) {
             this.id = id;

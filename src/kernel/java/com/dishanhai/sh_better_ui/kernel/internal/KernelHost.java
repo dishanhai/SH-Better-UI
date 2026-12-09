@@ -30,6 +30,8 @@ final class KernelHost implements AutoCloseable {
     private final RuntimeStatistics metrics = new RuntimeStatistics();
 
     RuntimeStatistics metrics() { return metrics; }
+    // Native consumers subscribe once. Recheck only when THIS module's policy changes, never per frame.
+    private final Map<ModuleAccess, List<Runnable>> nativeGrantObservers = new LinkedHashMap<>();
     private final ScopeLifecycle scopes;
     private final DirtyWork dirty;
     private final CentralScheduler scheduler;
@@ -285,12 +287,29 @@ final class KernelHost implements AutoCloseable {
         return mounted.get(id).access;
     }
 
+    Runnable onGrantChange(ModuleAccess access, Runnable recheck) {
+        assertOwner();
+        var group = nativeGrantObservers.computeIfAbsent(access, unused -> new ArrayList<>());
+        group.add(recheck);
+        return () -> {
+            assertOwner();
+            if (group.remove(recheck) && group.isEmpty()) nativeGrantObservers.remove(access, group);
+        };
+    }
+
     private void permissionsChanged(ModuleAccess access) {
         scheduler.permissionsChanged(access);
         configs.permissionsChanged(access);
         states.permissionsChanged(access);
         events.permissionsChanged(access);
         scopes.ownership().permissionsChanged(access);
+        var observers = nativeGrantObservers.get(access);
+        if (observers != null) {
+            for (var observer : List.copyOf(observers)) {
+                try { observer.run(); }
+                catch (RuntimeException | LinkageError | AssertionError failure) { report("Native grant change", failure); }
+            }
+        }
     }
 
     <T> EventResult routeInput(UIEventType<T> type, ScopeHandle activeScreen, ScopeHandle target, T payload) {
