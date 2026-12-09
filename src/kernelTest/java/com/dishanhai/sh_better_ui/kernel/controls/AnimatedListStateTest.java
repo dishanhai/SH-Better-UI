@@ -152,4 +152,14 @@ class AnimatedListStateTest {
         s.advance(1000, false);
         assertEquals(20, s.scroll().offset(), .001);
     }
+
+    @Test void latestNavigationWinsWhenBothCommandsArriveBeforeAFrame() {
+        var list = new AnimatedListState(AnimatedListState.Options.DEFAULT);
+        list.layout(List.of("a", "b", "c"), new double[]{70, 70, 70}, 0, 70);
+        list.navigate(Navigation.END, 100, false);
+        list.navigate(Navigation.HOME, 100, false);
+        for (long t = 116; t < 1400; t += 16) list.advance(t, false);
+        assertEquals(0, list.selected());
+        assertEquals(0, list.scroll().offset(), .01);
+    }
 }

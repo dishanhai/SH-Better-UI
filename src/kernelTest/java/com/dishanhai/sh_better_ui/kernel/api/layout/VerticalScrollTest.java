@@ -43,4 +43,19 @@ class VerticalScrollTest {
             assertEquals(width, row.disclosureX() + row.disclosureWidth());
         }
     }
+
+    @Test void matchingLayoutPreservesThumbCaptureButChangedGeometryCancelsIt() {
+        var scroll = new VerticalScroll();
+        scroll.resize(100, 400);
+        scroll.scrollTo(100);
+        assertTrue(scroll.beginDrag(scroll.thumbTop(100) + 2, 100));
+        scroll.dragTo(60, 100);
+        double dragged = scroll.offset();
+        scroll.resize(100, 400);
+        assertTrue(scroll.dragging());
+        assertEquals(dragged, scroll.offset());
+        scroll.resize(90, 400);
+        assertFalse(scroll.dragging());
+        assertEquals(100, scroll.offset());
+    }
 }

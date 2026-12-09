@@ -113,8 +113,9 @@ public final class AnimatedListState {
         double margin = Math.min(options.showGradients() ? Math.max(12, options.fadeSize()) : 12,
                 Math.max(0, (viewport - height(selected)) / 2));
         double top = top(selected), bottom = top + height(selected);
-        if (top < scroll.offset() + margin) smooth.scrollTo(top - margin, now, reducedMotion);
-        else if (bottom > scroll.offset() + viewport - margin) smooth.scrollTo(bottom - viewport + margin, now, reducedMotion);
+        double destination = smooth.targetOffset();
+        if (top < destination + margin) smooth.scrollTo(top - margin, now, reducedMotion);
+        else if (bottom > destination + viewport - margin) smooth.scrollTo(bottom - viewport + margin, now, reducedMotion);
         return true;
     }
 

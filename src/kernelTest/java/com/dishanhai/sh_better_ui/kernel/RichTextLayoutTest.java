@@ -224,4 +224,14 @@ class RichTextLayoutTest {
     }
 
     private static UiId id(String path) { return new UiId("test", path); }
+
+    @Test void selectionExposesImmutableSpansInDocumentOrderEvenWithReversedEndpoints() {
+        for (var names : List.of(List.of("alpha", "beta", "gamma"), List.of("gamma", "beta", "alpha"))) {
+            var doc = new RichDocument(List.of(run(names.get(0), "a"), run(names.get(1), "b"), run(names.get(2), "c")));
+            var selection = new RichTextSelection(new Position(id(names.get(2)), 1), new Position(id(names.get(0)), 0));
+            var spans = selection.spans(doc);
+            assertEquals(names.stream().map(RichTextLayoutTest::id).toList(), List.copyOf(spans.keySet()));
+            assertThrows(UnsupportedOperationException.class, spans::clear);
+        }
+    }
 }

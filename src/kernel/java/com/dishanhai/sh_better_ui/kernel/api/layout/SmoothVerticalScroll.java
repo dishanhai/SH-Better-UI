@@ -17,6 +17,9 @@ public final class SmoothVerticalScroll {
         spring = new Spring(Spring.SCROLL, (float) target);
     }
 
+    /** Current destination, clamped to the latest viewport even between animation frames. */
+    public double targetOffset() { return Math.min(target, scroll.maxOffset()); }
+
     /** Retargets from the current trajectory, accumulating rapid successive inputs. */
     public boolean scrollBy(double delta, long nowMs, boolean reducedMotion) {
         return Double.isFinite(delta) && scrollTo(target + delta, nowMs, reducedMotion);
@@ -32,7 +35,7 @@ public final class SmoothVerticalScroll {
             spring.snap((float) target);
         } else {
             spring.setTarget((float) target, nowMs);
-            scroll.scrollTo(spring.value());
+            scroll.scrollTo(spring.settled() ? target : spring.value());
         }
         return changed;
     }
@@ -47,7 +50,7 @@ public final class SmoothVerticalScroll {
             if (spring.target() != (float) target) spring.setTarget((float) target, nowMs);
             spring.update(nowMs);
         }
-        return scroll.scrollTo(spring.value());
+        return scroll.scrollTo(spring.settled() ? target : spring.value());
     }
 
     /** Stops animation after a direct drag, cancellation, or external position change. */

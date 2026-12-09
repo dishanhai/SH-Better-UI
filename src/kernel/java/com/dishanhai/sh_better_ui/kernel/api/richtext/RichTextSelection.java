@@ -4,6 +4,7 @@ package com.dishanhai.sh_better_ui.kernel.api.richtext;
 import com.dishanhai.sh_better_ui.kernel.api.UiId;
 import com.dishanhai.sh_better_ui.kernel.api.richtext.RichLayoutSnapshot.Fragment;
 
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
@@ -69,7 +70,7 @@ public record RichTextSelection(Position anchor, Position focus) {
             int to = i == last ? end.offset() : plain(node).length();
             if (from < to) result.put(node.id(), new Span(from, to));
         }
-        return Map.copyOf(result);
+        return Collections.unmodifiableMap(result);
     }
 
     public String copy(RichDocument resolved) {

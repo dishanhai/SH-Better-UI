@@ -55,4 +55,17 @@ class SmoothVerticalScrollTest {
         }
         assertEquals(30, scroll.offset(), 0.1);
     }
+
+    @Test void settledAndReducedMotionKeepExactLogicalOffsetWithoutPhantomUpdates() {
+        var scroll = new VerticalScroll();
+        scroll.resize(100, 32_000_000);
+        var motion = new SmoothVerticalScroll(scroll);
+        double exact = 16_777_217.25;
+        motion.scrollTo(exact, 100, true);
+        assertEquals(exact, scroll.offset());
+        assertFalse(motion.advance(116, true));
+        assertEquals(exact, scroll.offset());
+        assertFalse(motion.advance(132, false));
+        assertEquals(exact, scroll.offset());
+    }
 }

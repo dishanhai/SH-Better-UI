@@ -17,6 +17,7 @@ import java.util.function.BiConsumer;
 /** A render-thread owned color capture shared by the surfaces of one native pass. */
 final class GlassSceneCapture implements AutoCloseable {
     private static final long BYTE_BUDGET = 32L << 20;
+    private static final long RETRY_NANOS = 1_000_000_000L;
 
     record Size(int width, int height) {
         long bytes() { return 4L * width * height; }
@@ -62,7 +63,7 @@ final class GlassSceneCapture implements AutoCloseable {
 
     record Snapshot(Viewport viewport, Size size, int framebuffer, int texture) {}
 
-    private record Source(Viewport viewport, int framebuffer) {}
+    private record Source(Viewport viewport, int framebuffer, int drawBuffer) {}
 
     private record Target(Size size, int framebuffer, int texture, MipChain blur) {
         void release() {
@@ -74,6 +75,7 @@ final class GlassSceneCapture implements AutoCloseable {
     private final BiConsumer<String, Throwable> report;
     private Target target;
     private Source failedSource;
+    private long failedAt;
     private int maxTexture;
     private boolean inPass;
     private boolean attempted;
@@ -106,13 +108,19 @@ final class GlassSceneCapture implements AutoCloseable {
         Viewport viewport = Viewport.current();
         if (viewport.width() < 1 || viewport.height() < 1) return null;
         int draw = GL11.glGetInteger(GL30.GL_DRAW_FRAMEBUFFER_BINDING);
-        if (failedSource != null && failedSource.framebuffer() == draw && viewport.equals(failedSource.viewport())) return null;
+        int attachment = GL11.glGetInteger(GL20.GL_DRAW_BUFFER0);
+        boolean repeated = failedSource != null && failedSource.framebuffer() == draw
+                && failedSource.drawBuffer() == attachment && viewport.equals(failedSource.viewport());
+        if (repeated && System.nanoTime() - failedAt < RETRY_NANOS) return null;
         try {
-            snapshot = capture(viewport, draw);
+            snapshot = capture(viewport, draw, attachment);
             failedSource = null;
         } catch (RuntimeException | LinkageError failure) {
-            failedSource = new Source(viewport, draw);
-            report.accept("Liquid Glass scene capture unavailable", failure);
+            failedAt = System.nanoTime();
+            if (!repeated) {
+                failedSource = new Source(viewport, draw, attachment);
+                report.accept("Liquid Glass scene capture unavailable", failure);
+            }
         }
         return snapshot;
     }
@@ -134,7 +142,7 @@ final class GlassSceneCapture implements AutoCloseable {
         return blurLevel = levels;
     }
 
-    private Snapshot capture(Viewport view, int draw) {
+    private Snapshot capture(Viewport view, int draw, int attachment) {
         if (maxTexture == 0) {
             if (!GL.getCapabilities().OpenGL32) {
                 throw new IllegalStateException("Liquid Glass needs OpenGL 3.2, found " + GL11.glGetString(GL11.GL_VERSION));
@@ -143,7 +151,6 @@ final class GlassSceneCapture implements AutoCloseable {
         }
         Size size = Size.fit(view.width(), view.height(), maxTexture, BYTE_BUDGET);
         int read = GL11.glGetInteger(GL30.GL_READ_FRAMEBUFFER_BINDING);
-        int attachment = GL11.glGetInteger(GL20.GL_DRAW_BUFFER0);
         int samples = GL11.glGetInteger(GL13.GL_SAMPLES);
         if (attachment == GL11.GL_NONE || samples > 1 && (size.width() != view.width() || size.height() != view.height())) {
             throw new IllegalStateException("The current color attachment cannot be captured at " + size);

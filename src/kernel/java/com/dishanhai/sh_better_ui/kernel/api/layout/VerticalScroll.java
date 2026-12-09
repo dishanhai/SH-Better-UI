@@ -9,6 +9,7 @@ public final class VerticalScroll {
     public void resize(double viewport, double content) {
         if (!Double.isFinite(viewport) || !Double.isFinite(content) || viewport < 0 || content < 0)
             throw new IllegalArgumentException("Invalid scroll dimensions");
+        if (this.viewport == viewport && this.content == content) return;
         cancelDrag();
         this.viewport = viewport;
         this.content = content;
