@@ -68,4 +68,14 @@ class SmoothVerticalScrollTest {
         assertFalse(motion.advance(132, false));
         assertEquals(exact, scroll.offset());
     }
+
+    @Test void reversedWheelAfterViewportShrinkUsesClampedDestinationBeforeNextFrame() {
+        var scroll = new VerticalScroll();
+        scroll.resize(100, 1000);
+        var motion = new SmoothVerticalScroll(scroll);
+        motion.scrollTo(850, 100, true);
+        scroll.resize(100, 150);
+        assertTrue(motion.scrollBy(-20, 100, true));
+        assertEquals(30, scroll.offset());
+    }
 }

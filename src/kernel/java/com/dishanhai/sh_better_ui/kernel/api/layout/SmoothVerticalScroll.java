@@ -22,7 +22,7 @@ public final class SmoothVerticalScroll {
 
     /** Retargets from the current trajectory, accumulating rapid successive inputs. */
     public boolean scrollBy(double delta, long nowMs, boolean reducedMotion) {
-        return Double.isFinite(delta) && scrollTo(target + delta, nowMs, reducedMotion);
+        return Double.isFinite(delta) && scrollTo(targetOffset() + delta, nowMs, reducedMotion);
     }
 
     public boolean scrollTo(double value, long nowMs, boolean reducedMotion) {
