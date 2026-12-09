@@ -10,6 +10,7 @@ import com.dishanhai.sh_better_ui.client.lyrics.common.hud.FloatingLyricRenderer
 import com.dishanhai.sh_better_ui.client.lyrics.common.hud.LyricDragController;
 import com.dishanhai.sh_better_ui.client.lyrics.common.i18n.LangKeys;
 import com.dishanhai.sh_better_ui.client.lyrics.render.LyricView;
+import com.dishanhai.sh_better_ui.kernel.internal.NativeLyricHud;
 import com.mojang.brigadier.CommandDispatcher;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
@@ -28,7 +29,7 @@ public final class LyricClient {
 
     private static LyricDragController controls;
     private static Supplier<Screen> pendingScreen;
-    private static boolean polling;
+    private static final LyricPollSession session = new LyricPollSession(SOURCE::start, SOURCE::stop);
 
     static {
         HUD.setTextResolver(key -> Component.translatable(key).getString());
@@ -65,15 +66,22 @@ public final class LyricClient {
             pendingScreen = null;
             client.setScreen(next.get());
         }
-        boolean shouldPoll = client.player != null && controls().isEnabled() && controls().isSourceEnabled();
-        if (polling == shouldPoll) return;
-        polling = shouldPoll;
-        if (polling) SOURCE.start();
-        else SOURCE.stop();
+        var listener = client.getConnection();
+        var connection = client.player != null && listener != null && controls().isEnabled() && controls().isSourceEnabled()
+                ? listener.getConnection() : null;
+        session.update(connection);
+        NativeLyricHud.update(session.active());
+    }
+
+    /** A late logout from an old connection must not tear down a newly connected player's HUD. */
+    public static void disconnect(Object connection) {
+        if (!session.disconnect(connection)) return;
+        pendingScreen = null;
+        NativeLyricHud.update(false);
     }
 
     public static void renderHud(Minecraft client, GuiGraphics graphics) {
-        if (polling && client.screen == null && client.getOverlay() == null && !client.options.hideGui) {
+        if (session.active() && client.screen == null && client.getOverlay() == null && !client.options.hideGui) {
             LyricView.draw(HUD, graphics, client.font, null, UiPreferences.configured());
         }
     }

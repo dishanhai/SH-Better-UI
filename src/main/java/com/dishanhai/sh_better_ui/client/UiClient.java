@@ -255,7 +255,7 @@ public final class UiClient {
 
     @SubscribeEvent(priority = EventPriority.LOWEST)
     public static void onHudRenderPost(RenderGuiEvent.Post event) {
-        LyricClient.renderHud(Minecraft.getInstance(), event.getGuiGraphics());
+        if (!ClientUiKernel.hasNativeAuthority()) LyricClient.renderHud(Minecraft.getInstance(), event.getGuiGraphics());
         UiClientRendering.renderHudOverlay(event.getGuiGraphics());
         ForgePlatformBridge.hud(event);
     }
@@ -285,6 +285,7 @@ public final class UiClient {
         UiToast.clear();
         var connection = event.getConnection();
         Minecraft.getInstance().execute(() -> {
+            LyricClient.disconnect(connection);
             ClientUiKernel.logout(connection);
             MinecraftThemes.disconnect(Minecraft.getInstance());
             UiPointerCapture.validate(null);
@@ -295,7 +296,8 @@ public final class UiClient {
     @SubscribeEvent
     public static void onShutdown(GameShuttingDownEvent event) {
         try {
-            ClientUiKernel.stop();
+            try { LyricClient.disconnect(null); }
+            finally { ClientUiKernel.stop(); }
         } finally {
             SpatialRenderer.releaseTiming();
         }

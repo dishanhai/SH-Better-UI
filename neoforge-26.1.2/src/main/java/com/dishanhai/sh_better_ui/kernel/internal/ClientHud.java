@@ -44,13 +44,14 @@ final class ClientHud implements HudService {
         var scope = access.write(module.scope());
         access.require(UIPermission.REGISTER_RENDER_PASS, scope);
         var entry = new Mount(++nextMount, module, scope, Objects.requireNonNull(draw));
+        entry.lifetime = host.onScopeClose(scope, () -> remove(entry));
         mounts.add(entry);
-        var lifetime = host.onScopeClose(scope, () -> remove(entry));
-        return () -> { host.assertOwner(); remove(entry); lifetime.close(); };
+        return () -> { host.assertOwner(); remove(entry); };
     }
 
     private void remove(Mount mount) {
-        mounts.remove(mount);
+        if (!mounts.remove(mount)) return;
+        mount.lifetime.close();
         panels.keySet().removeIf(id -> id.mount == mount.id);
     }
 
@@ -62,13 +63,15 @@ final class ClientHud implements HudService {
         long now = host.nowNanos();
         panels.values().removeIf(panel -> now - panel.seen >= IDLE_NANOS);
         for (var mount : List.copyOf(mounts)) {
-            if (!mount.module.scope().isOpen() || !mounts.contains(mount)) continue;
+            if (!mount.scope.isOpen() || !mounts.contains(mount) ||
+                    !host.moduleAccess(mount.module).decision(UIPermission.REGISTER_RENDER_PASS, mount.scope).allowed()) continue;
             active = mount;
             current = new Frame(graphics, UiPreferences.configured(), partialTick);
             graphics.pose().pushMatrix();
             try {
                 mount.draw.accept(current);
             } catch (RuntimeException | LinkageError | AssertionError failure) {
+                remove(mount);
                 host.report("UUK HUD " + mount.module.descriptor().id(), failure);
             } finally {
                 graphics.pose().popMatrix();
@@ -113,7 +116,20 @@ final class ClientHud implements HudService {
         return panel.palette;
     }
 
-    private record Mount(long id, ModuleContext module, ScopeLifecycle.Scope scope, Consumer<Frame> draw) {}
+    private static final class Mount {
+        final long id;
+        final ModuleContext module;
+        final ScopeLifecycle.Scope scope;
+        final Consumer<Frame> draw;
+        com.dishanhai.sh_better_ui.kernel.api.Subscription lifetime;
+
+        Mount(long id, ModuleContext module, ScopeLifecycle.Scope scope, Consumer<Frame> draw) {
+            this.id = id;
+            this.module = module;
+            this.scope = scope;
+            this.draw = draw;
+        }
+    }
     private record PanelId(long mount, UiId id) {}
     private static final class Panel {
         final TextReadabilityPalette palette = new TextReadabilityPalette();

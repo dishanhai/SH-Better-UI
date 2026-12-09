@@ -308,6 +308,7 @@ sourceSets.test {
         include("${packagePath}/client/music/NativeMusicFramesTest.java")
         include("${packagePath}/kernel/internal/NativePageScreenInputTest.java")
         include("${packagePath}/kernel/internal/NativeDockWindowsTest.java")
+        include("${packagePath}/kernel/internal/NativeHudLifecycleTest.java")
         include("${packagePath}/kernel/internal/NativeDockIndicatorsTest.java")
         include("${packagePath}/kernel/internal/NativeDockExampleTest.java")
         include("${packagePath}/kernel/internal/DockHoverTest.java")
