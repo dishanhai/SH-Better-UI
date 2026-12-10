@@ -90,6 +90,42 @@ class Listen1PlaylistImportTest {
     }
 
     @Test
+    void recognizesAnIntentionallyEmptyListButDoesNotRepresentIncompatibleTracksAsOne(@TempDir Path directory)
+            throws IOException {
+        Path file = Files.writeString(directory.resolve("fixture.json"), """
+                {
+                  "playerlists":["myplaylist_empty","myplaylist_unusable","myplaylist_unusable"],
+                  "myplaylist_empty":{"info":{"id":"myplaylist_empty","title":"Empty by choice"},"tracks":[]},
+                  "myplaylist_unusable":{"info":{"id":"myplaylist_unusable","title":"Unsupported"},"tracks":[
+                     {"source":"unknown","id":"xtrack_1"}
+                  ]}
+                }
+                """);
+        var result = Listen1PlaylistImport.read(file);
+        assertEquals(1, result.skippedTracks(), "repeated index must not count the same incompatible track twice");
+        assertEquals(0, result.tracks());
+        assertEquals(List.of("listen1:myplaylist_empty"),
+                result.playlists().stream().map(p -> p.getPlatformPlaylistId()).toList());
+        assertTrue(result.playlists().getFirst().getMusics().isEmpty());
+    }
+
+    @Test
+    void allIncompatibleIsAnEmptyResultButMalformedIndexFails(@TempDir Path directory) throws IOException {
+        var unavailable = Files.writeString(directory.resolve("unsupported.json"), """
+                {"playerlists":["myplaylist_list"],
+                 "myplaylist_list":{"info":{"id":"myplaylist_list","title":"Unknown"},"tracks":[{"id":"unknown_1"}]}}
+                """);
+        var result = Listen1PlaylistImport.read(unavailable);
+        assertTrue(result.playlists().isEmpty());
+        assertEquals(1, result.skippedTracks());
+        var malformed = Files.writeString(directory.resolve("malformed.json"), """
+                {"playerlists":["myplaylist_list"],
+                 "myplaylist_list":{"info":{"id":"not-the-id"},"tracks":[]}}
+                """);
+        assertThrows(IOException.class, () -> Listen1PlaylistImport.read(malformed));
+    }
+
+    @Test
     void selectsBilibiliPartByCidAndDoesNotFallBackToFirstPart() {
         var data = JsonParser.parseString("""
                 {"aid": "99", "cid":98764, "pages":[{"page":1,"cid":98764},{"page":2,"cid":98765}]}

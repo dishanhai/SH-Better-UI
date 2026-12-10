@@ -482,21 +482,21 @@ public final class PlaylistImportOverlay extends NcmSheet {
 
     private void finishBackup(NCMScreen screen, Listen1PlaylistImport.Result result) {
         if (closing || screen.playlistImportOverlay != this) return;
-        if (result.playlists().isEmpty()) {
-            setBackupError("empty");
-            return;
-        }
-        final PlayList first;
+        final ImportedPlaylistStore.Listen1Receipt receipt;
         try {
-            first = ImportedPlaylistStore.importListen1(result);
+            receipt = ImportedPlaylistStore.importListen1(result);
         } catch (IOException | RuntimeException failure) {
             setBackupError("save_failed");
             return;
         }
+        if (receipt.first() == null) {
+            setBackupError("empty");
+            return;
+        }
         screen.markDirty();
-        screen.setCurrentPanel(new PlaylistPanel(first));
+        screen.setCurrentPanel(new PlaylistPanel(receipt.first()));
         DownloadDynamicIsland.showModelOperationResult(listen1Text("title"),
-                listen1Text("loaded", result.playlists().size(), result.tracks(),
+                listen1Text("loaded", receipt.acceptedPlaylists(), result.tracks(),
                         result.skippedTracks(), result.skippedFavorites()), true);
         dispose();
     }

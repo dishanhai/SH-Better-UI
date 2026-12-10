@@ -72,7 +72,8 @@ public final class Listen1Backup {
 
     public static Library readLibrary(Path path) throws IOException {
         JsonObject root = parseRoot(readFile(path));
-        var saved = parseSaved(root, TRACK_SOURCES.values());
+        // Persistent imports may add an explicitly empty playlist, not an unusable list disguised as one.
+        var saved = parseSaved(root, TRACK_SOURCES.values(), false);
         var favorites = new ArrayList<OnlinePlaylist>();
         var ids = index(root, "favoriteplayerlists");
         var seen = new HashSet<String>();
@@ -112,7 +113,7 @@ public final class Listen1Backup {
     static Imported parse(String text, Set<String> availableSources) throws IOException {
         var sources = new HashSet<>(availableSources);
         sources.retainAll(LEGACY_SOURCES);
-        return parseSaved(parseRoot(text), sources);
+        return parseSaved(parseRoot(text), sources, true);
     }
 
     private static JsonObject parseRoot(String text) throws IOException {
@@ -138,19 +139,22 @@ public final class Listen1Backup {
         throw invalid();
     }
 
-    private static Imported parseSaved(JsonObject backup, Collection<String> availableSources) throws IOException {
+    private static Imported parseSaved(JsonObject backup, Collection<String> availableSources,
+                                       boolean keepUnsupportedPlaylists) throws IOException {
         var ids = index(backup, "playerlists");
         var playlists = new ArrayList<OnlinePlaylist>();
         var byId = new LinkedHashMap<String, List<OnlineTrack>>();
+        var seen = new HashSet<String>();
         int skipped = 0, imported = 0;
         for (var value : ids) {
             String id = string(value);
-            if (!PLAYLIST_ID.matcher(id).matches() || byId.containsKey(id)
+            if (!PLAYLIST_ID.matcher(id).matches() || seen.contains(id)
                     || !(backup.get(id) instanceof JsonObject playlist)
                     || !(playlist.get("info") instanceof JsonObject info)
                     || !id.equals(string(info.get("id")))
                     || !(playlist.get("tracks") instanceof JsonArray tracks)) continue;
             if (tracks.size() > MAX_TRACKS_PER_PLAYLIST) throw invalid();
+            seen.add(id);
             String name = label(info.get("title"));
             var supported = new ArrayList<OnlineTrack>();
             for (var record : tracks) {
@@ -158,11 +162,12 @@ public final class Listen1Backup {
                 if (track == null) skipped++;
                 else supported.add(track);
             }
+            if (!keepUnsupportedPlaylists && supported.isEmpty() && !tracks.isEmpty()) continue;
             byId.put(id, supported);
             playlists.add(new OnlinePlaylist(ID, id, name.isEmpty() ? id : name, supported.size()));
             imported += supported.size();
         }
-        if (!ids.isEmpty() && playlists.isEmpty()) throw invalid();
+        if (!ids.isEmpty() && seen.isEmpty()) throw invalid();
         return new Imported(playlists, byId, imported, skipped);
     }
 

@@ -91,19 +91,37 @@ public final class ImportedPlaylistStore {
         }
     }
 
-    /** Save the complete batch before exposing it to the sidebar. */
-    public static PlayList importListen1(Listen1PlaylistImport.Result result) throws IOException {
+    public record Listen1Receipt(PlayList first, int acceptedPlaylists) {}
+
+    /** Save accepted entries before exposing them. Import is not a command to clear an existing list. */
+    public static Listen1Receipt importListen1(Listen1PlaylistImport.Result result) throws IOException {
+        if (result.playlists().isEmpty()) return new Listen1Receipt(null, 0);
         load();
         synchronized (LOCK) {
             var updated = new LinkedHashMap<>(PLAYLISTS);
+            PlayList first = null;
+            int accepted = 0;
+            boolean changed = false;
             for (PlayList playlist : result.playlists()) {
                 String key = keyOf(playlist);
-                if (Listen1PlaylistImport.hasSavedTracks(playlist)) updated.put(key, playlist);
-                else updated.putIfAbsent(key, playlist);
+                var previous = updated.get(key);
+                if (Listen1PlaylistImport.hasSavedTracks(playlist)) {
+                    if (playlist.musics.isEmpty() && previous != null && previous.musics != null
+                            && !previous.musics.isEmpty()) continue;
+                    updated.put(key, playlist);
+                    changed = true;
+                } else if (previous == null) {
+                    updated.put(key, playlist);
+                    changed = true;
+                }
+                if (first == null) first = updated.get(key);
+                accepted++;
             }
-            write(updated.values());
-            PLAYLISTS.putAll(updated);
-            return updated.get(keyOf(result.playlists().get(0)));
+            if (changed) {
+                write(updated.values());
+                PLAYLISTS.putAll(updated);
+            }
+            return new Listen1Receipt(first, accepted);
         }
     }
 
