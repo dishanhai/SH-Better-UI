@@ -4,6 +4,7 @@
 /build/
 /run/
 /config/sh_better_ui/music-accounts/
+**/config/muonium/playback_resume.json
 /libs/
 /gradle-install/
 /.idea/
