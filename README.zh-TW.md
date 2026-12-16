@@ -17,6 +17,8 @@ SH-Better-UI 是 Forge 1.20.1 與 NeoForge 1.21.1 的 Minecraft 客戶端 UI 庫
 
 ## 建置
 
+首次在 Linux 或 WSL 取得原始碼後，安裝 JDK 17／21／25 和 Rust，再從專案根目錄執行 `bash scripts/ci-build.sh all`。已準備好本機相依套件及快取的 Windows 環境可執行 `.\gradlew.bat --no-pause`，完整建置與 CI 相同的四個遊戲目標。工具鏈設定與發佈紀錄範本見[開發與發佈流程](docs/DEVELOPMENT_WORKFLOW.md)。
+
 Minecraft 26.1.2 的 NeoForge 移植使用獨立建置入口，當前為 [alpha 開發版](#neoforge-26x-alpha)。
 
 日常打包執行 `簡易構建.bat`。它以 JDK 21 依序執行 Forge 1.20.1 與 NeoForge 1.21.1 的 `verifyLibraryJar`，增量建置並驗證模組 JAR，略過兩個模組的測試套件與原始碼封裝。Forge 模組包輸出至 `build/libs/sh_better_ui-forge-1.20.1-<version>.jar`，NeoForge 模組包輸出至 `neoforge-1.21.1/build/libs/sh_better_ui-neoforge-1.21.1-<version>.jar`。需要完整建置和 JUnit 測試時，執行對應平台的 `build` 任務。

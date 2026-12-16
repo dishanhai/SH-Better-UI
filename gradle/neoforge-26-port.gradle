@@ -244,7 +244,10 @@ kotlin.sourceSets.main.kotlin {
 sourceSets.test {
     resources.srcDir('../src/test/resources')
     java {
-        srcDir('../src/test/java')
+        def legacyTests = file('../src/test/java')
+        srcDir(legacyTests)
+        // Keep the compatibility allowlist for legacy sources. Port tests are selected by their source directory.
+        include { entry -> !entry.file.toPath().startsWith(legacyTests.toPath()) }
         include('com/muoniumplayer/**')
         include('com/dishanhai/sh_better_ui/client/gui/display/BuiltInSvgIconsTest.java')
         include("${packagePath}/client/font/Native*.java")
@@ -274,7 +277,7 @@ sourceSets.test {
         include("${packagePath}/client/gui/scaled/UiPromptBarTest.java")
         include("${packagePath}/client/gui/scaled/CardNavInputTest.java")
         include("${packagePath}/client/gui/scaled/CardNavTestFont.java")
-        exclude { entry -> entry.file.toPath().startsWith(file('../src/test/java').toPath()) &&
+        exclude { entry -> entry.file.toPath().startsWith(legacyTests.toPath()) &&
                 new File(file('../neoforge-26.1.2/src/test/java'), entry.path).isFile() }
         include("${packagePath}/client/gui/scaled/CenteredMenuMotionTest.java")
         include("${packagePath}/client/gui/scaled/SpringTableTest.java")

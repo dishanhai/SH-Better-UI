@@ -3,7 +3,6 @@ name: Build SH-Better-UI (Push)
 on:
   push:
     branches: ['**']
-  # A fork's push is not a push to this repository.
   pull_request:
     branches: [main]
   workflow_call:
@@ -16,32 +15,17 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  platforms:
+    uses: ./.github/workflows/platform-matrix.yml
+
   build:
-    # Same-repository PR commits already run on push; keep the check for fork PRs.
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
+    needs: platforms
     name: ${{ matrix.platform }}
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - platform: forge-1.20.1
-            project: .
-            gradle: '8.8'
-            java: '21'
-          - platform: neoforge-1.21.1
-            project: neoforge-1.21.1
-            gradle: '9.2.1'
-            java: '21'
-          - platform: neoforge-26.1.2
-            project: neoforge-26.1.2
-            gradle: '9.2.1'
-            java: '25'
-          - platform: neoforge-26.2
-            project: neoforge-26.2
-            gradle: '9.2.1'
-            java: '25'
+      matrix: ${{ fromJSON(needs.platforms.outputs.matrix) }}
 
     steps:
       - name: Check out source
@@ -62,6 +46,7 @@ jobs:
             **/gradle.properties
             .github/workflows/build.yml
             scripts/ci-build.sh
+            scripts/build-platforms.csv
 
       - name: Set up Java 25 for NeoForge 26
         if: matrix.java == '25'
@@ -88,3 +73,15 @@ jobs:
             !${{ matrix.project }}/build/libs/*-raw.jar
           if-no-files-found: error
           retention-days: 14
+
+  required:
+    name: SHBUI platform build required
+    if: ${{ always() }}
+    needs: [platforms, build]
+    runs-on: ubuntu-24.04
+    env:
+      PLATFORMS_RESULT: ${{ needs.platforms.result }}
+      BUILD_RESULT: ${{ needs.build.result }}
+    steps:
+      - name: Require successful builds on all supported platforms
+        run: test "$PLATFORMS_RESULT" = success && test "$BUILD_RESULT" = success

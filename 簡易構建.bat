@@ -8,7 +8,7 @@ set "TEMP=C:\jtmp"
 set "TMP=C:\jtmp"
 set "FORGE_GRADLE=%~dp0gradle-install\gradle-8.8\bin\gradle.bat"
 set "NEOFORGE_GRADLE=%~dp0neoforge-1.21.1\gradlew.bat"
-set "BUILD_ARGS=verifyLibraryJar --offline --no-daemon --console=plain"
+set "BUILD_ARGS=verifyLibraryJar --offline --no-daemon"
 set "BUILD_EXIT=1"
 pushd "%~dp0" || goto report
 if not exist "%JAVA_HOME%\bin\java.exe" (
@@ -26,6 +26,7 @@ if not exist "%NEOFORGE_GRADLE%" (
 if not exist "%TEMP%\" mkdir "%TEMP%"
 if not exist "%TEMP%\" goto finish
 
+powershell.exe -NoProfile -File "%~dp0build-status.ps1" -Kind TEST -Message "Regression tests skipped. Running JAR verification for both platforms."
 echo 建置 Forge 1.20.1 模組 JAR
 call "%FORGE_GRADLE%" %BUILD_ARGS%
 set "BUILD_EXIT=%ERRORLEVEL%"
@@ -43,6 +44,10 @@ echo NeoForge 1.21.1 產物目錄："%~dp0neoforge-1.21.1\build\libs"
 popd
 :report
 echo.
-if not "%BUILD_EXIT%"=="0" echo 建置失敗，請查看上方錯誤。
+if "%BUILD_EXIT%"=="0" (
+    powershell.exe -NoProfile -File "%~dp0build-status.ps1" -Kind OK -Message "Build and JAR verification completed."
+) else (
+    powershell.exe -NoProfile -File "%~dp0build-status.ps1" -Kind FAIL -Message "Build exited with code %BUILD_EXIT%. See the details above."
+)
 if /i not "%~1"=="--no-pause" pause
 exit /b %BUILD_EXIT%

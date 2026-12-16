@@ -24,7 +24,7 @@
 @rem ##########################################################################
 
 @rem Set local scope for the variables with windows NT shell
-if "%OS%"=="Windows_NT" setlocal
+if "%OS%"=="Windows_NT" setlocal EnableExtensions DisableDelayedExpansion
 
 set DIRNAME=%~dp0
 if "%DIRNAME%"=="" set DIRNAME=.
@@ -76,21 +76,23 @@ set CLASSPATH=
 @rem Execute Gradle
 "%JAVA_EXE%" %DEFAULT_JVM_OPTS% %JAVA_OPTS% %GRADLE_OPTS% "-Dorg.gradle.appname=%APP_BASE_NAME%" -classpath "%CLASSPATH%" -jar "%APP_HOME%\gradle\wrapper\gradle-wrapper.jar" %*
 
-:end
-@rem End local scope for the variables with windows NT shell
-if %ERRORLEVEL% equ 0 goto mainEnd
+set "EXIT_CODE=%ERRORLEVEL%"
+goto report
 
 :fail
-rem Set variable GRADLE_EXIT_CONSOLE if you need the _script_ return code instead of
-rem the _cmd.exe /c_ return code!
-set EXIT_CODE=%ERRORLEVEL%
-if %EXIT_CODE% equ 0 set EXIT_CODE=1
-if not ""=="%GRADLE_EXIT_CONSOLE%" exit %EXIT_CODE%
-pause
-exit /b %EXIT_CODE%
+set "EXIT_CODE=1"
 
-:mainEnd
-if "%OS%"=="Windows_NT" endlocal
-pause
-
-:omega
+:report
+set "WRAPPER_PATH=%~f0"
+setlocal EnableDelayedExpansion
+set "EXPLORER_COMMAND=""!WRAPPER_PATH!" ""
+if /i "!CMDCMDLINE:* /c =!"=="!EXPLORER_COMMAND!" (
+    if "!EXIT_CODE!"=="0" (
+        powershell.exe -NoProfile -File "%~dp0..\build-status.ps1" -Kind OK -Message "Gradle completed with exit code 0."
+    ) else (
+        powershell.exe -NoProfile -File "%~dp0..\build-status.ps1" -Kind FAIL -Message "Gradle exited with code !EXIT_CODE!."
+    )
+    pause
+)
+if not "!EXIT_CODE!"=="0" if defined GRADLE_EXIT_CONSOLE exit !EXIT_CODE!
+exit /b !EXIT_CODE!

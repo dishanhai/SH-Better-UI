@@ -5,16 +5,29 @@ on:
   # Validate changes to the test infrastructure without duplicating every Push build.
   push:
     branches: ['**']
-    paths:
+    paths: &regression-paths
       - .github/workflows/regression-tests.yml
+      - .github/workflows/platform-matrix.yml
+      - scripts/build-platforms.csv
       - scripts/ci-build.sh
       - scripts/ci-fetch-neoforge-ldlib.sh
       - scripts/ci-test-report.py
+      - scripts/create-custom-font-pack.py
       - scripts/test-custom-font-pack.py
       - bridge/**
-      - web/tests/**
+      - catalog/**
+      - web/**
+      - src/main/resources/assets/sh_better_ui/music/apple-login/**
+      - src/main/resources/assets/sh_better_ui/shaders/**
       - src/test/**
+      - src/kernelTest/**
+      - neoforge-26.1.2/src/test/**
+      - neoforge-26.2/src/test/**
       - neoforge-1.21.1/build.gradle
+      - gradle/neoforge-26-port.gradle
+  pull_request:
+    branches: [main]
+    paths: *regression-paths
 
 permissions:
   contents: read
@@ -24,36 +37,19 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  platforms:
+    uses: ./.github/workflows/platform-matrix.yml
+    with:
+      include_bridge: true
+
   test:
+    needs: platforms
     name: ${{ matrix.platform }}
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - platform: forge-1.20.1
-            project: .
-            gradle: '8.8'
-            java: '21'
-          - platform: neoforge-1.21.1
-            project: neoforge-1.21.1
-            worker-xml: uuk-script-worker/build/test-results/**/TEST-*.xml
-            worker-html: uuk-script-worker/build/reports/tests/**
-            gradle: '9.2.1'
-            java: '21'
-          - platform: neoforge-26.1.2
-            project: neoforge-26.1.2
-            gradle: '9.2.1'
-            java: '25'
-          - platform: neoforge-26.2
-            project: neoforge-26.2
-            gradle: '9.2.1'
-            java: '25'
-          - platform: server-bridge
-            project: bridge
-            gradle: '9.2.1'
-            java: '21'
+      matrix: ${{ fromJSON(needs.platforms.outputs.matrix) }}
 
     steps:
       - name: Check out source
@@ -105,8 +101,8 @@ jobs:
           path: |
             ${{ matrix.project }}/**/build/test-results/**/TEST-*.xml
             ${{ matrix.project }}/**/build/reports/tests/**
-            ${{ matrix.worker-xml }}
-            ${{ matrix.worker-html }}
+            ${{ matrix.project == 'neoforge-1.21.1' && 'uuk-script-worker/build/test-results/**/TEST-*.xml' || '' }}
+            ${{ matrix.project == 'neoforge-1.21.1' && 'uuk-script-worker/build/reports/tests/**' || '' }}
           if-no-files-found: warn
           retention-days: 14
 

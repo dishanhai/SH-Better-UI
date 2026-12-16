@@ -19,6 +19,8 @@ SH-Better-UI 是 Forge 1.20.1 与 NeoForge 1.21.1 的 Minecraft 客户端 UI 库
 
 ## 构建
 
+首次克隆可在 Linux 或 WSL 安装 JDK 17／21／25 和 Rust 后，从仓库根目录执行 `bash scripts/ci-build.sh all`。它校验并下载 Gradle 和 Forge 编译依赖，按与 CI 相同的四平台清单运行测试、构建及 JAR 校验。已配置好本机依赖与缓存的 Windows 环境可运行 `.\gradlew.bat --no-pause` 执行四平台完整构建。工具链配置和发版记录模板见[开发与发版流程](docs/DEVELOPMENT_WORKFLOW.md)。
+
 从源码构建任一游戏目标需要 Rust 1.88 或更高版本。安装 Rust 后运行一次 `rustup target add wasm32-unknown-unknown`，Gradle 会编译 UUK 并将它随模组打包。安装成品 JAR 的玩家无需安装 Rust。[UUK 架构](docs/kernel-architecture.md)
 
 Minecraft 26.1.2 的 NeoForge 移植使用独立构建入口，当前为 [alpha 开发版](#neoforge-2612-alpha)。
@@ -37,10 +39,10 @@ Minecraft 26.1.2 的 NeoForge 移植使用独立构建入口，当前为 [alpha 
 
 ## 接入方接入
 
-编译时使用 dev 包，发行时同时安装独立正式 UI 库。可通过 `publishToMavenLocal` 发布 `com.dishanhai:sh_better_ui:1.0.3:dev` 及 sources，或使用本地文件依赖：
+编译时使用 dev 包，发行时同时安装独立正式 UI 库。可通过 `publishToMavenLocal` 发布 `com.dishanhai:sh_better_ui:<version>:dev` 及 sources，或使用本地文件依赖。请将 `<version>` 换成所选 Forge 构建的版本。
 
 ```groovy
-implementation files('../SH-Better-UI/build/libs/sh_better_ui-1.0.3-dev.jar')
+implementation files('../SH-Better-UI/build/libs/sh_better_ui-<version>-dev.jar')
 ```
 
 接入方 `mods.toml` 声明 `sh_better_ui` 版本范围 `[1.0.2,2.0.0)`，不得再打入同一份 UI 类或 shader。`1.0.1` 提供星律烟灰材质及双样式 tooltip API；原 `1.0.0` 不具备这些入口。`1.0.2` 将烟灰面板调为中等模糊（12 GUI 单位半径），保留其他样式。接入方在客户端初始化时以 `GaussBlur.allowScreen(predicate)` 注册允许的界面；库负责唯一的帧末事件与资源生命周期。

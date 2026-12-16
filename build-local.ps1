@@ -11,7 +11,14 @@
     $gradle = Join-Path $PSScriptRoot 'gradle-install\gradle-8.8\bin\gradle.bat'
     Push-Location $PSScriptRoot
     try {
-        & $gradle build --offline --no-daemon --console=plain
-        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        $statusScript = Join-Path $PSScriptRoot 'build-status.ps1'
+        & $statusScript -Kind TEST -Message 'Running Forge build checks.'
+        & $gradle build --offline --no-daemon
+        $buildExit = $LASTEXITCODE
+        if ($buildExit -ne 0) {
+            & $statusScript -Kind FAIL -Message "Forge build exited with code $buildExit."
+            exit $buildExit
+        }
+        & $statusScript -Kind OK -Message 'Forge build completed.'
     } finally { Pop-Location }
 }

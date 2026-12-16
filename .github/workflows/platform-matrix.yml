@@ -1,0 +1,43 @@
+name: SHBUI platform matrix
+
+on:
+  workflow_call:
+    inputs:
+      include_bridge:
+        type: boolean
+        default: false
+    outputs:
+      matrix:
+        value: ${{ jobs.platforms.outputs.matrix }}
+
+permissions:
+  contents: read
+
+jobs:
+  platforms:
+    runs-on: ubuntu-24.04
+    outputs:
+      matrix: ${{ steps.matrix.outputs.value }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Read supported platforms
+        id: matrix
+        env:
+          INCLUDE_BRIDGE: ${{ inputs.include_bridge }}
+        run: |
+          python3 - <<'PY'
+          import csv
+          import json
+          import os
+
+          with open('scripts/build-platforms.csv', newline='', encoding='utf-8') as platforms:
+              entries = list(csv.DictReader(platforms))
+          if not entries:
+              raise SystemExit('No supported game platforms')
+          if os.environ['INCLUDE_BRIDGE'] == 'true':
+              entries.append(dict(platform='server-bridge', project='bridge', gradle='9.2.1', java='21'))
+          with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as output:
+              print(f'value={json.dumps({"include": entries})}', file=output)
+          PY

@@ -3,6 +3,8 @@
 
 本目录收集 API 接入、架构、专题功能及验证记录。项目入口和构建说明见 [README](../README.md)，待完成的客户端验收见 [TODO](../TODO.md)。示例项目见 [kernel-extension](../examples/kernel-extension/README.md)。
 
+构建、合并检查和发布记录模板见[开发与发版流程](DEVELOPMENT_WORKFLOW.md)。
+
 ## API 与接入
 
 - [音乐工作台视觉刷新](music-visual-refresh.md)

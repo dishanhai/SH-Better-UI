@@ -3,6 +3,17 @@
 set -euo pipefail
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
 
+if [[ ${1:-} == all ]]; then
+  {
+    read -r header
+    while IFS=, read -r platform project gradle java; do
+      printf '\nBuilding %s (Gradle %s, JDK %s)\n' "$platform" "$gradle" "$java"
+      bash scripts/ci-build.sh "$gradle" "$project"
+    done
+  } < scripts/build-platforms.csv
+  exit 0
+fi
+
 gradle_version="${1:?Specify the Gradle version}"
 project_dir="${2:?Specify the project directory}"
 mode="${3:-build}"
@@ -43,7 +54,16 @@ if [[ $project_dir == . ]]; then
     767f40030ed4b370a3838fa65ae1b79974f31979342fff7cc834a0d5f39eb28612642519352ff2a1dd5226ce1f745f8b3156ee3625ffde01219137d064c1ee40 "$staging/$kff" \
     dc35720db23003c41d5df7c8365c5a2962e952b45da1349f3e3896864aa1b9c6b5871eb8d2e662583c5297ee1539c914f6530e845e9a015f6eaf97c67e4dd602 "$staging/$ldlib" | sha512sum --check
   mkdir -p libs
-  cp -- "$staging/$kff" "$staging/$ldlib" libs/
+  for dependency in "$kff" "$ldlib"; do
+    if [[ -e "libs/$dependency" ]]; then
+      if ! cmp -s -- "$staging/$dependency" "libs/$dependency"; then
+        printf 'Local dependency differs from the verified copy: libs/%s\n' "$dependency" >&2
+        exit 1
+      fi
+    else
+      cp -- "$staging/$dependency" "libs/$dependency"
+    fi
+  done
 fi
 
 dependency_args=()
@@ -52,10 +72,7 @@ if [[ $project_dir == neoforge-1.21.1 ]]; then
   dependency_args+=("-PshbuiCiLdlibJar=$staging/ldlib-1.21.1.jar")
 fi
 
-toolchains=()
-if [[ -n ${JAVA_HOME_17_X64:-} && -n ${JAVA_HOME_21_X64:-} ]]; then
-  toolchains+=("-Porg.gradle.java.installations.paths=$JAVA_HOME_17_X64,$JAVA_HOME_21_X64")
-fi
+toolchains=(-Porg.gradle.java.installations.fromEnv=JAVA_HOME_17_X64,JAVA_HOME_21_X64,JAVA_HOME_25_X64)
 case "$mode:$project_dir" in
   build:*) tasks=(test kernelTest build verifyLibraryJar) ;;
   test:bridge) tasks=(--continue test) ;;
