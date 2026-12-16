@@ -37,6 +37,17 @@ class RichMarkdownContentTest {
         assertTrue(result.nativeStyles().values().stream().anyMatch(s -> s.getClickEvent() != null));
         assertTrue(text(result).contains("**literal**"));
     }
+    @Test void markdownAndMarkupShareADocumentWithLiveValues() {
+        var result = RichMarkdownContent.builder(id("page")).markdown("[site](https://example.com)")
+                .markup("[token=test:active][value=test:total;integer;—][/token]").build();
+        var context = new RichTextContext(java.util.Locale.ROOT, java.util.Map.of(id("total"), Long.MAX_VALUE),
+                java.util.Map.of(id("active"), new RichStyle(0x001234, false, false, false, false, false, null)));
+        var resolved = new RichTextComponents.Snapshot(context.resolve(result.document()), result.nativeStyles());
+        assertTrue(text(resolved).contains("9,223,372,036,854,775,807"));
+        assertTrue(resolved.nativeStyles().values().stream().anyMatch(s -> s.getClickEvent() != null));
+        var number = (TextRun) resolved.document().nodes().get(resolved.document().nodes().size() - 1);
+        assertEquals(0x001234, number.style().color());
+    }
     @Test void tablesUseCompleteLabelledRowsAndKeepEmptyHeaders() {
         var result = RichMarkdownContent.builder(id("page"))
                 .markdown("| Name | Value |\n| --- | --- |\n| 海 | 42 |\n| é | 🌊 |")

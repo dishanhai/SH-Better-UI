@@ -11,8 +11,10 @@ import net.minecraft.nbt.NbtOps;
 import net.minecraft.network.chat.ClickEvent;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.Style;
+import net.minecraft.util.FormattedCharSequence;
 import org.junit.jupiter.api.Test;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Random;
 
@@ -24,6 +26,36 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class RichTextInterchangeTest {
     private static final UiId PREFIX = UiId.parse("test:rich");
+
+    @Test
+    void formattedSequenceRoundTripKeepsVisualOrderUnicodeAndNativeStyles() {
+        var link = new ClickEvent(ClickEvent.Action.SUGGEST_COMMAND, "/help");
+        var decorative = Style.EMPTY.withBold(true).withColor(0x72d9ff).withClickEvent(link);
+        FormattedCharSequence source = sink -> sink.accept(7, decorative, 'ג') && sink.accept(6, decorative, 'ב')
+                && sink.accept(5, decorative, 'א') && sink.accept(9, Style.EMPTY, 0x1f30a)
+                && sink.accept(11, Style.EMPTY, '§');
+        var snapshot = RichTextComponents.resolve(PREFIX, source);
+        assertTrue(snapshot.visualOrder());
+        assertEquals(2, snapshot.document().nodes().size());
+        var first = (TextRun) snapshot.document().nodes().get(0);
+        assertEquals("גבא", first.text());
+        assertEquals(link, snapshot.nativeStyles().get(first.id()).getClickEvent());
+        var projected = RichTextComponents.toFormattedCharSequence(snapshot);
+        var text = new StringBuilder();
+        var indices = new ArrayList<Integer>();
+        assertTrue(projected.accept((index, style, point) -> {
+            text.appendCodePoint(point);
+            indices.add(index);
+            assertEquals(index < 3 ? decorative : Style.EMPTY, style);
+            return true;
+        }));
+        assertEquals("גבא🌊§", text.toString());
+        assertEquals(List.of(0, 1, 2, 3, 5), indices);
+        assertFalse(projected.accept((index, style, point) -> {
+            assertEquals(0, index);
+            return false;
+        }));
+    }
 
     @Test
     void jsonAndDfuRoundTripDeterministicUnicodeDocuments() {
@@ -40,6 +72,7 @@ class RichTextInterchangeTest {
                             16, 16, "動畫")
                     .paragraph(4)
                     .localized("test.rich.missing", "fallback %s", List.of("海"), RichStyle.EMPTY)
+                    .binding(UiId.parse("test:counter"), "integer", "—", RichStyle.EMPTY.withToken(UiId.parse("test:complete")))
                     .build();
             var json = RichDocumentCodec.encode(document);
             assertEquals(document, RichDocumentCodec.decode(json));

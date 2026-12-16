@@ -38,6 +38,15 @@ test('unknown types, extended fields and passive extension envelopes preserve th
   assert.ok(exportDocument(changed).includes(documentJson(unknown, addedField, extension).slice(0, -2)));
 });
 
+test('data references and semantic styles round-trip without a runtime data source', () => {
+  const binding = '{"id":"demo:total","type":"binding","source":"demo:metrics.total","format":"integer","fallback":"待定","style":{"token":"cosmos:state.active"}}';
+  const entries = importDocument(documentJson(binding));
+  assert.equal(exportDocument(entries), documentJson(binding));
+  const updated = editNode(entries, 0, { ...entries[0].value, format: 'scientific' });
+  assert.equal(importDocument(exportDocument(updated))[0].value.style.token, 'cosmos:state.active');
+  assert.throws(() => importDocument(documentJson(binding.replace('integer', 'java()'))), /格式无效/);
+});
+
 test('ambiguous JSON, invalid native fields and import limits fail atomically', () => {
   assert.throws(() => importDocument(documentJson(text, text)), /ID 重复/);
   assert.throws(() => importDocument(documentJson(text.replace('"text":', '"id":"demo:old","text":'))), /字段重复/);

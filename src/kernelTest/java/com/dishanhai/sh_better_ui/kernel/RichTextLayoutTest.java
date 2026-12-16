@@ -25,6 +25,19 @@ import java.util.concurrent.atomic.AtomicInteger;
 import static org.junit.jupiter.api.Assertions.*;
 
 class RichTextLayoutTest {
+    @Test void logicalOffsetsSurviveRunSplitsAndFormattedCopyKeepsStyles() {
+        var left = run("left", "甲e\u0301👩‍💻");
+        var right = run("right", "乙");
+        var document = new RichDocument(List.of(left, right));
+        int edge = left.text().length();
+        assertEquals(edge, RichTextSelection.offsetOf(document, new Position(right.id(), 0)));
+        assertNull(RichTextSelection.positionAt(document, 2));
+        var styled = new TextRun(left.id(), "甲e\u0301", new RichStyle(0x445566, true, false, false, false, false, null));
+        var split = new RichDocument(List.of(styled, run("emoji", "👩‍💻"), right));
+        var selection = new RichTextSelection(RichTextSelection.positionAt(split, 1), RichTextSelection.positionAt(split, edge));
+        assertEquals("e\u0301👩‍💻", selection.copy(split));
+        assertEquals(styled.style(), ((TextRun) selection.slice(split).nodes().get(0)).style());
+    }
     private static final RichTextLayout.FontMetrics FONT = new RichTextLayout.FontMetrics() {
         @Override public int ascent() { return 8; }
         @Override public int descent() { return 2; }

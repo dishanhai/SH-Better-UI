@@ -6,6 +6,9 @@ import com.dishanhai.sh_better_ui.kernel.api.richtext.ImageNode;
 import com.dishanhai.sh_better_ui.kernel.api.richtext.InlineNode;
 import com.dishanhai.sh_better_ui.kernel.api.richtext.RichDocument;
 import com.dishanhai.sh_better_ui.kernel.api.richtext.RichLayoutSnapshot;
+import com.dishanhai.sh_better_ui.kernel.api.richtext.RichStyle;
+import com.dishanhai.sh_better_ui.kernel.api.richtext.RichText;
+import com.dishanhai.sh_better_ui.kernel.api.richtext.RichTextContext;
 import com.dishanhai.sh_better_ui.kernel.api.richtext.RichTextLayout;
 import com.dishanhai.sh_better_ui.kernel.api.richtext.TextRun;
 import com.dishanhai.sh_better_ui.kernel.api.richtext.network.RichSyncProtocol.Number;
@@ -56,6 +59,9 @@ public final class RichTextBenchmark {
             @Override public int descent() { return 2; }
             @Override public int width(String text) { return text.codePointCount(0, text.length()) * 4; }
         };
+        long first = System.nanoTime();
+        layoutSink = RichTextLayout.layout(doc, 290, font);
+        System.out.printf(Locale.ROOT, "first_layout_us=%.3f%n", (System.nanoTime() - first) / 1000d);
         measure("layout", 1, () -> layoutSink = RichTextLayout.layout(doc, 290, font));
         var layout = layoutSink;
         int exhaustive = visit(layout, false);
@@ -75,6 +81,14 @@ public final class RichTextBenchmark {
         measure("mixed-layout-4000", 1, () -> layoutSink = RichTextLayout.layout(mixed, 290, font));
         System.out.printf(Locale.ROOT, "mixed_nodes=%d image_boxes=1000 rows=%d%n", mixed.nodes().size(),
                 layoutSink.lines().size());
+        var counter = UiId.parse("bench:counter");
+        var reading = RichText.document(UiId.parse("bench:reading"))
+                .text("Capacity  ").binding(counter, "compact", "—", RichStyle.EMPTY).build();
+        var next = new long[] {Long.MAX_VALUE};
+        measure("binding-and-local-layout", 1, () -> {
+            var context = new RichTextContext(Locale.ROOT, Map.of(counter, next[0]--), Map.of());
+            layoutSink = RichTextLayout.layout(context.resolve(reading), 290, font);
+        });
         benchmarkPackets();
     }
 
@@ -143,9 +157,10 @@ public final class RichTextBenchmark {
         Arrays.sort(times);
         Arrays.sort(allocated);
         double divisor = 1000.0 * operations;
-        System.out.printf(Locale.ROOT, "%s warmup=%d samples=%d mean_us=%.3f p95_us=%.3f%n",
+        System.out.printf(Locale.ROOT, "%s warmup=%d samples=%d mean_us=%.3f p95_us=%.3f p99_us=%.3f%n",
                 name, WARMUP, SAMPLES, Arrays.stream(times).average().orElseThrow() / divisor,
-                times[(int) Math.ceil(times.length * 0.95) - 1] / divisor);
+                times[(int) Math.ceil(times.length * 0.95) - 1] / divisor,
+                times[(int) Math.ceil(times.length * 0.99) - 1] / divisor);
         if (ALLOCATIONS != null) {
             System.out.printf(Locale.ROOT, "%s allocated_mean_bytes=%.3f allocated_p95_bytes=%.3f%n", name,
                     Arrays.stream(allocated).average().orElseThrow() / operations,

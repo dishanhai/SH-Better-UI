@@ -78,6 +78,29 @@ class UiRichTextTest {
     }
 
     @Test
+    void fitsVisualLinesAndKeepsGraphemesNativeIndicesAndInlineObjects() {
+        var item = UiRichText.item("minecraft:diamond").getStyle();
+        var bold = Style.EMPTY.withBold(true);
+        var splitter = new StringSplitter((cp, style) -> UiRichText.isObject(style, cp) ? 10 : 1);
+        int omission = (int) splitter.stringWidth(net.minecraft.network.chat.CommonComponents.ELLIPSIS.getVisualOrderText());
+        FormattedCharSequence source = sink -> sink.accept(7, bold, 'ג') && sink.accept(6, bold, 'e')
+                && sink.accept(5, bold, '\u0301') && sink.accept(4, item, UiRichText.ITEM_GLYPH)
+                && FormattedCharSequence.forward("abcdefghi", bold).accept(sink);
+
+        var narrow = collect(UiRichText.fit(splitter, source, 2 + omission));
+        assertEquals(new Glyph(7, bold, 'ג'), narrow.getFirst());
+        assertFalse(narrow.stream().anyMatch(g -> g.cp() == 'e' || g.cp() == '\u0301'));
+
+        var wide = UiRichText.fit(splitter, source, 13 + omission);
+        var retained = collect(wide);
+        assertEquals(List.of(7, 6, 5, 4), retained.stream().limit(4).map(Glyph::index).toList());
+        assertEquals("minecraft:diamond", UiRichText.itemId(retained.get(3).style(), retained.get(3).cp()));
+        assertEquals(13 + omission, splitter.stringWidth(wide));
+        assertSame(source, UiRichText.fit(splitter, source, 40));
+        assertFalse(wide.accept((index, style, cp) -> false));
+    }
+
+    @Test
     void translationArgumentsAndExistingEffectsCanContainItems() {
         var component = Component.translatableWithFallback("test.inline", "物品 %s", "<rich:item=minecraft:diamond>");
         assertEquals("物品 \ufffc", UiRichText.prepare(component).getString());

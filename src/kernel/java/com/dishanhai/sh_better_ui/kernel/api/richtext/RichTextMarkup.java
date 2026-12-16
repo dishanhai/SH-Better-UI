@@ -91,8 +91,18 @@ public final class RichTextMarkup {
                 return;
             }
             int separator = token.indexOf('=');
+            int colon = token.indexOf(':');
+            boolean colonSyntax = colon >= 0 && (separator < 0 || colon < separator);
+            if (colonSyntax) separator = colon;
             String name = separator < 0 ? token : token.substring(0, separator);
             String value = separator < 0 ? null : token.substring(separator + 1);
+            if (name.equals("value") && value != null) {
+                String[] parts = colonSyntax ? value.split(",format=", 2) : value.split(";", 3);
+                countNode();
+                document.binding(UiId.parse(parts[0]), parts.length > 1 ? parts[1] : "plain",
+                        parts.length > 2 ? parts[2] : "", style);
+                return;
+            }
             if (name.equals("img") && value != null) {
                 image(value, offset);
                 return;
@@ -116,6 +126,7 @@ public final class RichTextMarkup {
             boolean underline = style.underlined(), strike = style.strikethrough();
             Integer color = style.color();
             UiId font = style.font();
+            UiId token = style.token();
             switch (name) {
                 case "b" -> { requireFlag(value, offset); bold = true; }
                 case "i" -> { requireFlag(value, offset); italic = true; }
@@ -129,9 +140,14 @@ public final class RichTextMarkup {
                     if (value == null) throw invalid("Expected a namespaced font", offset);
                     font = RichTextInput.resource(value);
                 }
+                case "token" -> {
+                    if (value == null) throw invalid("Expected a semantic style ID", offset);
+                    token = UiId.parse(value);
+                    color = null;
+                }
                 default -> throw invalid("Unknown markup tag", offset);
             }
-            return new RichStyle(color, bold, italic, underline, strike, style.obfuscated(), font);
+            return new RichStyle(color, bold, italic, underline, strike, style.obfuscated(), font, token);
         }
 
         private void image(String value, int offset) {

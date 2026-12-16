@@ -11,7 +11,7 @@ theme.addEventListener('change', applyTheme);
 applyTheme();
 
 const labels = new Map([
-  ['text', '文字'], ['localized', '翻译'], ['paragraph', '段落分隔'], ['image', '本地图片'], ['extension', '扩展封装'],
+  ['text', '文字'], ['localized', '翻译'], ['binding', '数据绑定'], ['paragraph', '段落分隔'], ['image', '本地图片'], ['extension', '扩展封装'],
 ]);
 const demo = importDocument(JSON.stringify({ version: 1, nodes: [
   { id: 'workbench:title', type: 'text', text: '地质考察手记', style: { bold: true } },
@@ -107,7 +107,7 @@ function previewNode({ value, requirement }) {
     gap.style.paddingBlockEnd = `${value.spacing}px`;
     return gap;
   }
-  const run = element('span', value.type === 'text' ? value.text : value.fallback || value.key);
+  const run = element('span', value.type === 'text' ? value.text : value.fallback || value.key || '');
   const style = value.style ?? {};
   if (style.color !== undefined) run.style.color = hex(style.color);
   if (style.bold) run.style.fontWeight = 'bold';
@@ -115,6 +115,8 @@ function previewNode({ value, requirement }) {
   run.style.textDecorationLine = [style.underlined && 'underline', style.strikethrough && 'line-through'].filter(Boolean).join(' ');
   const hints = [];
   if (value.type === 'localized') hints.push(`翻译键 ${value.key}`);
+  if (value.type === 'binding') hints.push(`${value.source} · ${value.format}`);
+  if (style.token) hints.push(`语义样式 ${style.token}`);
   if (style.font) hints.push(`原生字体 ${style.font}`);
   if (style.obfuscated) hints.push('原生混淆字符');
   if (hints.length) run.title = hints.join(' · ');
@@ -183,6 +185,11 @@ function renderInspector() {
     field(form, 'fallback', '回退文本', value.fallback, { multiline: true });
     field(form, 'arguments', '参数（JSON 字符串数组）', JSON.stringify(value.arguments), { multiline: true });
   }
+  if (value.type === 'binding') {
+    field(form, 'source', '绑定来源', value.source);
+    field(form, 'format', '绑定格式', value.format);
+    field(form, 'fallback', '回退文本', value.fallback, { multiline: true });
+  }
   if (value.type === 'paragraph') field(form, 'spacing', '间距（像素）', value.spacing, { number: true });
   if (value.type === 'image') {
     field(form, 'texture', '图片资源 ID', value.texture);
@@ -190,12 +197,13 @@ function renderInspector() {
     field(form, 'width', '宽度（像素）', value.width, { number: true });
     field(form, 'height', '高度（像素）', value.height, { number: true });
   }
-  if (value.type === 'text' || value.type === 'localized') {
+  if (['text', 'localized', 'binding'].includes(value.type)) {
     const style = value.style ?? {};
     const styles = element('fieldset');
     styles.append(element('legend', '样式'));
     field(styles, 'color', '颜色（#RRGGBB，留空继承）', style.color === undefined ? '' : hex(style.color));
     field(styles, 'font', '原生字体资源 ID（留空继承）', style.font ?? '');
+    field(styles, 'token', '语义样式 ID（选填）', style.token ?? '');
     for (const [name, title] of styleFlags) field(styles, name, title, style[name], { checkbox: true });
     form.append(styles);
   }
@@ -241,9 +249,9 @@ function changedValue(value, changes) {
   for (const input of changes) {
     const { name, value: text } = input;
     if (styleFlags.has(name)) style[name] = input.checked;
-    else if (name === 'font' || name === 'color') {
+    else if (name === 'font' || name === 'color' || name === 'token') {
       if (!text) delete style[name];
-      else if (name === 'font') style.font = text;
+      else if (name !== 'color') style[name] = text;
       else {
         if (!/^#[0-9a-fA-F]{6}$/.test(text)) throw new Error('颜色格式必须是 #RRGGBB。');
         style.color = Number.parseInt(text.slice(1), 16);

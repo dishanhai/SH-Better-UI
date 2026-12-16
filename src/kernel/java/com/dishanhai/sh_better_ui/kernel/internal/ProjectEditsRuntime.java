@@ -279,6 +279,7 @@ final class ProjectEditsRuntime implements ProjectEdits {
 
         void style(RichStyle style) {
             if (style.font() != null) id(style.font());
+            if (style.token() != null) id(style.token());
         }
 
         void node(InlineNode node) {
@@ -292,6 +293,11 @@ final class ProjectEditsRuntime implements ProjectEdits {
                 text(localized.fallback());
                 localized.arguments().forEach(this::text);
                 style(localized.style());
+            } else if (node instanceof BindingText binding) {
+                id(binding.source());
+                text(binding.format());
+                text(binding.fallback());
+                style(binding.style());
             } else if (node instanceof ImageNode image) {
                 id(image.texture());
                 text(image.altText());

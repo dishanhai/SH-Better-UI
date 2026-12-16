@@ -13,11 +13,12 @@ export const styleFlags = new Map([
 const fields = {
   text: ['id', 'type', 'text', 'style'],
   localized: ['id', 'type', 'key', 'fallback', 'arguments', 'style'],
+  binding: ['id', 'type', 'source', 'format', 'fallback', 'style'],
   paragraph: ['id', 'type', 'spacing'],
   image: ['id', 'type', 'texture', 'width', 'height', 'alt'],
   extension: ['id', 'type', 'extension', 'version', 'width', 'height', 'logicalHeight', 'alt', 'payload'],
 };
-const styleFields = ['color', 'font', ...styleFlags.keys()];
+const styleFields = ['color', 'font', 'token', ...styleFlags.keys()];
 const isObject = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const extraFields = (value, allowed) => Object.keys(value).some(key => !allowed.includes(key));
 
@@ -121,6 +122,7 @@ function validateStyle(style) {
   }
   if (Object.hasOwn(style, 'color')) requireValue(isInt(style.color, 0, 0xffffff), '颜色必须是 24 位 RGB 整数。');
   if (Object.hasOwn(style, 'font')) requireValue(isResource(style.font), '字体必须是命名空间内的本地资源 ID。');
+  if (Object.hasOwn(style, 'token')) requireValue(isId(style.token), '语义样式需要命名空间 ID。');
 }
 
 function validateFields(value) {
@@ -135,6 +137,12 @@ function validateFields(value) {
       checkSize(value.fallback);
       requireValue(Array.isArray(value.arguments) && value.arguments.length <= 32, '翻译参数最多 32 个，须为字符串数组。');
       for (const argument of value.arguments) checkSize(argument);
+      break;
+    case 'binding':
+      requireValue(isId(value.source), '绑定来源需要命名空间 ID。');
+      requireValue(typeof value.format === 'string' && /^[a-z][a-z0-9_.:/-]{0,95}$/.test(value.format),
+        '绑定格式无效。');
+      checkSize(value.fallback, 4096);
       break;
     case 'paragraph':
       requireValue(isInt(value.spacing, 0, 256), '段落间距必须是 0–256 的整数。');

@@ -2,6 +2,7 @@
 package com.dishanhai.sh_better_ui.client.visual;
 
 import com.dishanhai.sh_better_ui.kernel.api.UiId;
+import com.dishanhai.sh_better_ui.kernel.api.richtext.BindingText;
 import com.dishanhai.sh_better_ui.kernel.api.richtext.ImageNode;
 import com.dishanhai.sh_better_ui.kernel.api.richtext.LocalizedText;
 import com.dishanhai.sh_better_ui.kernel.api.richtext.ParagraphBreak;
@@ -14,8 +15,12 @@ import com.dishanhai.sh_better_ui.kernel.api.richtext.TextRun;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.network.chat.Style;
+import net.minecraft.locale.Language;
+import net.minecraft.util.FormattedCharSequence;
+import net.minecraft.util.FormattedCharSink;
 import net.minecraft.resources.ResourceLocation;
 
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
@@ -29,7 +34,11 @@ public final class RichTextComponents {
      * A resolved document and its composed native styles. The immutable map includes native hover, click and insertion
      * metadata for a trusted host to interpret on the client thread. The adapter never dispatches actions.
      */
-    public record Snapshot(RichDocument document, Map<UiId, Style> nativeStyles) {
+    public record Snapshot(RichDocument document, Map<UiId, Style> nativeStyles, boolean visualOrder) {
+        public Snapshot(RichDocument document, Map<UiId, Style> nativeStyles) {
+            this(document, nativeStyles, false);
+        }
+
         public Snapshot {
             Objects.requireNonNull(document, "document");
             nativeStyles = Map.copyOf(nativeStyles);
@@ -47,13 +56,73 @@ public final class RichTextComponents {
         var styles = new LinkedHashMap<UiId, Style>();
         source.visit((nativeStyle, text) -> {
             if (!text.isEmpty()) {
-                var id = new UiId(prefix.namespace(), prefix.path() + "/node_" + styles.size());
-                document.text(id, text, style(nativeStyle));
-                styles.put(id, nativeStyle);
+                appendRun(prefix, document, styles, nativeStyle, text);
             }
             return Optional.empty();
         }, Style.EMPTY);
         return new Snapshot(document.build(), styles);
+    }
+
+    /**
+     * Capture an already ordered glyph sequence. Equal adjacent native styles share one run.
+     * Forward traversal order is authoritative, including when the original sink indices run backwards.
+     */
+    public static Snapshot resolve(UiId prefix, FormattedCharSequence source) {
+        Objects.requireNonNull(prefix, "prefix");
+        Objects.requireNonNull(source, "source");
+        var document = RichText.document(prefix);
+        var styles = new LinkedHashMap<UiId, Style>();
+        class Runs implements FormattedCharSink {
+            private final StringBuilder text = new StringBuilder();
+            private Style current;
+
+            @Override
+            public boolean accept(int index, Style style, int codePoint) {
+                if (!style.equals(current)) {
+                    flush();
+                    current = style;
+                }
+                text.appendCodePoint(codePoint);
+                return true;
+            }
+
+            private void flush() {
+                if (text.length() == 0) return;
+                appendRun(prefix, document, styles, current, text.toString());
+                text.setLength(0);
+            }
+        }
+        var runs = new Runs();
+        source.accept(runs);
+        runs.flush();
+        return new Snapshot(document.build(), styles, true);
+    }
+
+    private static void appendRun(UiId prefix, RichText.Builder document, Map<UiId, Style> styles,
+                                  Style nativeStyle, String text) {
+        var id = new UiId(prefix.namespace(), prefix.path() + "/node_" + styles.size());
+        document.text(id, text, style(nativeStyle));
+        styles.put(id, nativeStyle);
+    }
+
+    /** Project a logical rich document to Minecraft's current-language visual order. */
+    public static FormattedCharSequence toFormattedCharSequence(RichDocument document) {
+        return Language.getInstance().getVisualOrder(toComponent(document));
+    }
+
+    /** Emit a captured visual sequence directly, with UTF-16 indices in visual order. */
+    public static FormattedCharSequence toFormattedCharSequence(Snapshot snapshot) {
+        if (!snapshot.visualOrder()) return Language.getInstance().getVisualOrder(toComponent(snapshot));
+        var runs = new ArrayList<FormattedCharSequence>();
+        int[] offset = {0};
+        toComponent(snapshot).visit((nativeStyle, text) -> {
+            int base = offset[0];
+            var sequence = FormattedCharSequence.forward(text, nativeStyle);
+            runs.add(sink -> sequence.accept((index, style, point) -> sink.accept(base + index, style, point)));
+            offset[0] += text.length();
+            return Optional.empty();
+        }, Style.EMPTY);
+        return FormattedCharSequence.composite(runs);
     }
 
     /** Construct a native component so current-language translation and its fallback use Minecraft formatting. */
@@ -77,13 +146,15 @@ public final class RichTextComponents {
         return toComponent(snapshot.document(), snapshot.nativeStyles());
     }
 
-    private static MutableComponent toComponent(RichDocument document, Map<UiId, Style> nativeStyles) {
+    static MutableComponent toComponent(RichDocument document, Map<UiId, Style> nativeStyles) {
         Objects.requireNonNull(document, "document");
         var result = Component.empty();
         for (var node : document.nodes()) {
             if (node instanceof TextRun run) {
                 var style = nativeStyles.get(run.id());
                 result.append(Component.literal(run.text()).setStyle(style != null ? style : nativeStyle(run.style())));
+            } else if (node instanceof BindingText binding) {
+                result.append(Component.literal(binding.fallback()).setStyle(nativeStyle(binding.style())));
             } else if (node instanceof LocalizedText text) {
                 result.append(localized(text));
             } else if (node instanceof ParagraphBreak) {

@@ -1,6 +1,8 @@
 <!-- 作者：山海／dishanhai -->
 # 富文字 API
 
+[数据绑定、语义样式和各格式的接入方法](RICH_TEXT_BINDINGS.md)
+
 ## 原生组件与全局 FormattedCharSequence
 
 开发者预览、PNG 别名和 `,rndr:…` 效果的完整用法见 [富文本图标与效果](RICH_ICON_EFFECTS.md)。仅 `<rich:…>` 触发解析，普通 `<item>` 不解析。内置图片可写作 `<rich:vmaterial-shop>`；例如 `<rich:vmaterial-shop,rndr:hologram>` 使用全息效果。

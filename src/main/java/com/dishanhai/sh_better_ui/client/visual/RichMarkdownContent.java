@@ -94,6 +94,15 @@ public final class RichMarkdownContent {
 
         /** Visual resources and controls are host-supplied typed nodes, never Markdown syntax. */
         public Builder node(InlineNode node) { append(List.of(node), Map.of()); return this; }
+        /** Append an explicit passive-markup section to the same document as Markdown. */
+        public Builder markup(String source) {
+            if (source.length() > RichMarkdown.MAX_LENGTH - sourceLength)
+                throw new IllegalArgumentException("Combined rich text source is too large");
+            document(RichTextMarkup.parse(id("markup_" + section), source));
+            sourceLength += source.length();
+            section++;
+            return this;
+        }
         public Builder document(RichDocument document) { append(document.nodes(), Map.of()); return this; }
         public Builder snapshot(RichTextComponents.Snapshot snapshot) {
             append(snapshot.document().nodes(), snapshot.nativeStyles()); return this;
