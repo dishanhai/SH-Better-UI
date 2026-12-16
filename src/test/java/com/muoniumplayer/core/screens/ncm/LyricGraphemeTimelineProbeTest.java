@@ -1,6 +1,5 @@
 package com.muoniumplayer.core.screens.ncm;
 
-import com.muoniumplayer.core.management.FontManager;
 import com.muoniumplayer.core.rendering.font.CFontRenderer;
 import com.muoniumplayer.render.skija.SkijaText;
 import org.junit.jupiter.api.Test;
@@ -39,7 +38,7 @@ class LyricGraphemeTimelineProbeTest {
     @Test
     @EnabledOnOs(OS.WINDOWS) // The test runtime ships the Windows Skija native.
     void classicPlaybackKeepsEachClusterTogetherAndMeasuresTheSameRunAsIdleText() throws Exception {
-        byte[] bytes = FontManager.builtinUiFallbackBytes(true);
+        byte[] bytes = java.nio.file.Files.readAllBytes(java.nio.file.Path.of("src/main/resources/assets/sh_better_ui/font/sh_sans_ui_semibold.ttf"));
         var face = java.awt.Font.createFont(java.awt.Font.TRUETYPE_FONT, new java.io.ByteArrayInputStream(bytes));
         SkijaText.register(face, bytes);
         try (var font = new CFontRenderer(face, 32)) {

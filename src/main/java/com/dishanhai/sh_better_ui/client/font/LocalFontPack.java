@@ -12,7 +12,7 @@ import java.util.*;
 import java.util.function.BooleanSupplier;
 import java.util.zip.*;
 
-/** Local-only, bounded TrueType resource packs. No global Minecraft font replacement. */
+/** Local-only, bounded TrueType/OpenType resource packs. No global Minecraft font replacement. */
 public final class LocalFontPack {
     public static final int MAX_BYTES = 32 * 1024 * 1024;
     public static final String PREFIX = "shbui-userfont-";
@@ -31,7 +31,9 @@ public final class LocalFontPack {
     public static void validate(byte[] bytes) throws IOException {
         if(bytes.length < 12 || bytes.length > MAX_BYTES) throw new IOException("TTF size must be between 12 bytes and 32 MiB.");
         var b = ByteBuffer.wrap(bytes).order(ByteOrder.BIG_ENDIAN);
-        if(b.getInt() != 0x00010000) throw new IOException("Only standalone TrueType TTF is supported; no TTC/OTF/WOFF.");
+        int signature = b.getInt();
+        boolean cff = signature == 0x4f54544f; // OTTO: standalone OpenType with CFF outlines
+        if(signature != 0x00010000 && !cff) throw new IOException("Use a standalone TTF or OTF file.");
         int count = Short.toUnsignedInt(b.getShort());
         if(count < 1 || count > 256 || 12L + count * 16L > bytes.length) throw new IOException("Invalid TTF table directory.");
         Set<String> tags = new HashSet<>();
@@ -41,8 +43,9 @@ public final class LocalFontPack {
             if(offset < 12L + count * 16L || offset + size > bytes.length) throw new IOException("Invalid TTF table bounds.");
             if(!tags.add(new String(tag, java.nio.charset.StandardCharsets.US_ASCII))) throw new IOException("Duplicate TTF table.");
         }
-        if(!tags.containsAll(List.of("cmap","head","hhea","hmtx","maxp","loca","glyf")) || tags.contains("fvar"))
-            throw new IOException("Use a static TrueType font with glyf outlines, not a variable font.");
+        var outlines = cff ? List.of("CFF ") : List.of("loca", "glyf");
+        if(!tags.containsAll(List.of("cmap","head","hhea","hmtx","maxp")) || !tags.containsAll(outlines) || tags.contains("fvar"))
+            throw new IOException("Use a static TTF or OpenType CFF font.");
     }
     static byte[] bounded(InputStream in, int limit, BooleanSupplier cancelled) throws IOException {
         var out = new ByteArrayOutputStream(); byte[] buffer = new byte[16384]; int n;
@@ -87,14 +90,9 @@ public final class LocalFontPack {
             check(cancelled); Files.move(temp,result); return result;
         } finally { Files.deleteIfExists(temp); }
     }
-    /** Scope the user's face to SHBUI and let bundled providers fill missing glyphs. */
+    /** Scope the user's face to SHBUI and use the vanilla font for missing glyphs. */
     static byte[] fontDefinition(String name) {
         String providers=face("user_ui.ttf");
-        if (name.equals("music_ui") || name.equals("music_ui_semibold")) {
-            boolean semibold=name.endsWith("_semibold");
-            providers+=","+face(semibold?"sh_music_sans_semibold.ttf":"sh_music_sans_medium.ttf",3)
-                    +","+face(semibold?"sh_sans_ui_semibold.ttf":"sh_sans_ui.ttf",3);
-        }
         return ("{\"providers\":["+providers+",{\"type\":\"reference\",\"id\":\"minecraft:default\"}]}")
                 .getBytes(java.nio.charset.StandardCharsets.UTF_8);
     }

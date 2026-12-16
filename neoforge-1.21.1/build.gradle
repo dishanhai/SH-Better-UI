@@ -57,6 +57,7 @@ def platformFiles = ['com/dishanhai/sh_better_ui/ShBetterUi.java',
         'com/dishanhai/sh_better_ui/client/gui/scaled/CapsuleRenderer.java',
         'com/dishanhai/sh_better_ui/client/gui/scaled/VisualRevealRenderer.java',
         'com/dishanhai/sh_better_ui/client/glass/GlassTooltip.java',
+        'com/dishanhai/sh_better_ui/client/font/LocalPingFangResources.java',
         'com/dishanhai/sh_better_ui/client/gui/selection/IngredientValues.java',
         'com/dishanhai/sh_better_ui/client/visual/RichInlinePlatform.java',
         'com/dishanhai/sh_better_ui/client/jei/JeiPlatformTooltip.java']
@@ -72,6 +73,9 @@ sourceSets {
     }
     test {
         java.srcDir('../src/test/java')
+        // This shared source directory also contains the Forge resource-pack test.
+        java.exclude { it.file.toPath().startsWith(file('../src/test/java').toPath()) &&
+                it.path == 'com/dishanhai/sh_better_ui/client/font/LocalPingFangResourcesTest.java' }
         resources.srcDir('../src/test/resources')
         compileClasspath += sourceSets.main.compileClasspath
         runtimeClasspath += sourceSets.main.runtimeClasspath

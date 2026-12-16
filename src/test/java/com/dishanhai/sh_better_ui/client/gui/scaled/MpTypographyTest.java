@@ -21,16 +21,16 @@ class MpTypographyTest {
         assertEquals(MpTypography.SEMIBOLD,bold.getStyle().getFont());
         assertEquals(MpTypography.SEMIBOLD,MpTypography.text(bold).getStyle().getFont());
         try(var font=getClass().getResourceAsStream("/assets/sh_better_ui/font/sh_sans_ui_semibold.ttf")) {
-            assertNotNull(font);assertArrayEquals(new byte[]{0,1,0,0},font.readNBytes(4));
+            assertNull(font);
         }
     }
-    @Test void resourcesAndLicenseArePresentWithStaticTrueTypeSignature() throws Exception {
+    @Test void forgeFontDefinitionsRetainFallbackWithoutBundlingTextFaces() throws Exception {
         try(var font=getClass().getResourceAsStream("/assets/sh_better_ui/font/sh_sans_ui.ttf")){
-            assertNotNull(font);assertArrayEquals(new byte[]{0,1,0,0},font.readNBytes(4));
+            assertNull(font);
         }
         try(var definition=getClass().getResourceAsStream("/assets/sh_better_ui/font/mp_ui.json")){
             assertNotNull(definition);var text=new String(definition.readAllBytes(),java.nio.charset.StandardCharsets.UTF_8);
-            assertTrue(text.contains("sh_better_ui:sh_sans_ui.ttf"));assertTrue(text.contains("minecraft:default"));
+            assertFalse(text.contains(".ttf"));assertTrue(text.contains("minecraft:default"));
         }
         assertNotNull(getClass().getResource("/META-INF/third-party/noto-sans/OFL.txt"));
     }

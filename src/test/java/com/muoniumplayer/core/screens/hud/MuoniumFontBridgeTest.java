@@ -1,6 +1,5 @@
 package com.muoniumplayer.core.screens.hud;
 
-import com.muoniumplayer.core.management.FontManager;
 import org.junit.jupiter.api.Test;
 
 import java.awt.Font;
@@ -13,8 +12,8 @@ import static org.junit.jupiter.api.Assertions.*;
 class MuoniumFontBridgeTest {
     @Test
     void installsRealCjkFacesIntoAnAlreadyInitializedHost() throws Exception {
-        byte[] regular = FontManager.builtinUiFallbackBytes(false);
-        byte[] bold = FontManager.builtinUiFallbackBytes(true);
+        byte[] regular = java.nio.file.Files.readAllBytes(java.nio.file.Path.of("src/main/resources/assets/sh_better_ui/font/sh_sans_ui.ttf"));
+        byte[] bold = java.nio.file.Files.readAllBytes(java.nio.file.Path.of("src/main/resources/assets/sh_better_ui/font/sh_sans_ui_semibold.ttf"));
         assertNotNull(regular);
         assertNotNull(bold);
         String chinese = "\u4e2d\u6587\u8bbe\u7f6e\u97f3\u4e50\u64ad\u653e";

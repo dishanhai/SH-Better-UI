@@ -62,7 +62,12 @@ class FontPackTest(unittest.TestCase):
 
     def test_symlink_rejected(self):
         link = self.root / "link.ttf"
-        link.symlink_to(self.font)
+        try:
+            link.symlink_to(self.font)
+        except OSError as error:
+            if getattr(error, "winerror", None) == 1314:
+                self.skipTest("Windows requires symlink privileges for this fixture")
+            raise
         with self.assertRaises(ValueError):
             module.read_font(link)
 
