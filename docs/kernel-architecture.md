@@ -60,6 +60,8 @@ Java 宿主使用 JDK 21 編譯為 `--release 17`。四個目標的 `kernelTest`
 
 ## 調度與失效
 
+自繪控制項可使用 `MicroInteractionEngine` 按穩定鍵保存單條 `InterruptibleAnimation`，將兩種顏色、強調量和按壓量映射到一次過渡取樣。宿主仍擁有輸入及業務狀態，同一頁面在渲染執行緒管理 `beginFrame`、`sample`、`endFrame` 和 `close`。[API 用法](API_REFERENCE.md#自绘控件的微交互)
+
 外部 `UIScheduler` 提供可取消的提交、只讀快照與執行緒判定。提交使用已授權的範圍。推進階段、背景 executor、時鐘、佇列和配額由平台橋及內核持有。原生幀首完成至 `RENDER_PREPARATION` 的 CPU 工作，同一單調時鐘也交給既有 `UiFrameScheduler`。核心空閒時由外層原生幀推進相位。世界切換或幀外輸入回呼同步開啟的載入畫面沿用原生渲染。父頁預繪保留既有的唯讀幀語義。
 
 活動 Screen 的 `ScreenEvent.Render.Post` 或無 Screen 的 HUD 後置事件才提供 `RENDER` 上下文。同一幀至多執行一次，依工作要求的 Screen／HUD 表面和掛載世代篩選。遮罩、隱藏的 HUD 或缺少相符表面時，工作等待下一次相符的渲染。帶期限的工作仍會逾時。幀尾進入 `CLEANUP`。渲染回呼可使用 GUI 座標、裁剪和變換，作用期間結束時還原原生狀態。

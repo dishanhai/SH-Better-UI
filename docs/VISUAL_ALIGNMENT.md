@@ -66,6 +66,8 @@ boolean over = view.hitTest(mouseGuiX, mouseGuiY);
 
 ## 状态、动态布局与像素
 
+`MicroInteractionEngine.Control.press()` 可用于缩放控件内容。以现有边界的中心为原点，只对文字与图标应用绘制变换。背景、圆角裁剪和命中继续使用同一边界。减少动效时保留显眼的状态色及焦点框。[微交互 API](API_REFERENCE.md#自绘控件的微交互)
+
 1. 在宿主的状态更新阶段，更新屏幕区域、测量结果和动画状态。等值输入直接复用。输入可以来自 `UiButton` 的缩放、`UiSlideConfirm` 的扩展宽度、`UiTimeline` 的帧或 `MusicRhythm` 的强度。注册节点和约束应在页面初始化或结构变更时完成。
 2. 每帧采样一次已有轨道。可以用 `node.sample(track, nowMs, reducedMotion, value -> frameFor(value))`，或者显式调用 `node.update(currentFrame, targetFrame)`。两种状态都以同一个时刻和局部空间提供。纯姿态和尺寸动画也走同一提交入口。
 3. 调用 `layout.resolve(nowMs, reducedMotion)`，排序后的脏队列仅重新求解受影响的节点。环路在发布新结果之前抛出带节点路径的异常。每个轴以优先级、登记顺序裁决，缺少有效基线时跳过该条约束，冲突和避让失败可从 `node.debug()` 查询。

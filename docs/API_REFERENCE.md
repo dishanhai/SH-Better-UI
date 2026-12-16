@@ -34,6 +34,12 @@
 | `lyrics()` | `localFeed()`、`saltPlayer()`、`renderer()`、`draw()`、`settings()` 与 `position()`。支持逐字同步、译文与多行排版。见 [同步歌词](lyrics.md) |
 | `platform()` | 当前加载器的 `fluid()`、`renderTooltip()` 与可选 `ldlib()` 桥接 |
 
+### 自绘控件的微交互
+
+每个界面持有一个 `MicroInteractionEngine<K>`，以稳定的控件 ID 为键。用 `beginFrame(now, reducedMotion)` 提交 `motion().nowMs()`，对可见控件调用 `sample(key, style, pressed, durationMillis)`，在绘制结束后调用 `endFrame()`。同一控件返回可复用的 `Control` 视图，读取 `fill()`、`accent()`、`emphasis()` 与 `press()` 完成绘制。下一帧会更新该视图。
+
+宿主根据已有命中、焦点及操作回执选定 `Style`。变化从上一取样值过渡，较新的目标会替换当前过渡。减少动效时立即呈现状态。控件连续两帧缺席会释放轨道，页面退出调用 `close()` 清理剩余轨道。[API 源码](../src/main/java/com/dishanhai/sh_better_ui/kernel/api/MicroInteractionEngine.java)
+
 ### 外部链接与 Markdown
 
 `ShBetterUiApi.links().open(owner, url)` 从当前客户端画面的按钮或其他用户操作打开 HTTP(S) 链接，遵循 Minecraft 聊天设置中的网页链接和确认选项。返回值表示请求是否被接受。父页会重建控件时，用 `open(owner, url, () -> linkButton)` 在关闭确认框后恢复焦点。
@@ -495,6 +501,12 @@ var registration = ShBetterUiApi.client().registerDeveloperPreview(new PreviewSp
 [搜索源码](../src/main/java/com/dishanhai/sh_better_ui/client/gui/search/) · [素材筛选](../src/main/java/com/dishanhai/sh_better_ui/client/gui/filter/IngredientFilter.java) · [选取器与素材来源](../src/main/java/com/dishanhai/sh_better_ui/client/gui/selection/) · [JEI 接口](../src/main/java/com/dishanhai/sh_better_ui/client/jei/JeiIntegration.java)
 
 ## 图标、文字与布局
+
+### 响应式工作区列
+
+`WorkspaceColumns.fit(available, navigation, inspector, minimumPane, minimumContent, gap)` 在唯一的可用宽度内分配可选导航列、正文和检查列。首选宽度小于最小侧栏宽度时隐藏该列。空间不足时，两个侧栏先让出正文所需宽度，导航列优先于检查列。返回值提供三列宽度及正文和检查列相对视口左边的位置，可由绘制与命中直接共用。产品或工作区配置仍由调用方持有。
+
+`WorkspaceColumns.resize(origin, delta, minimum, maximum, step)` 将拖动位置吸附到指定网格，保留精确的最小与最大端点。左侧栏传入水平增量，右侧栏传入反向增量。拖动时用返回值预览，释放时提交，取消时丢弃预览。
 
 | 用途 | 入口与调用约定 |
 | --- | --- |
