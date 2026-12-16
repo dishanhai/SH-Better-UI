@@ -7,6 +7,16 @@ import com.muoniumplayer.core.settings.HudConfig;
 /** 计算考虑文本的 Dynamic Island 边界，且不修改动画状态。 */
 final class DynamicIslandLayoutCalculator {
 
+    // 紧凑锚点、实际岛和编辑预览都用缩放后的尺寸限位，不改变玩家记录的锚点。
+    static double centerX(double viewport, double width) {
+        double half = Math.min(viewport, width) * .5;
+        return DynamicIslandMath.clamp(HudConfig.dynamicIslandX * viewport, half, viewport - half);
+    }
+
+    static double top(double viewport, double height, double base) {
+        return DynamicIslandMath.clamp(base + HudConfig.dynamicIslandY, 0.0, Math.max(0.0, viewport - height));
+    }
+
     /** 各风格最小宽度所依据的参考基础宽度。 */
     static final double DEFAULT_BASE_WIDTH = 250.0;
     static final double MIN_BASE_WIDTH = 160.0;

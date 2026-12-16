@@ -333,6 +333,7 @@ public class MConfigHudScreen extends GuiScreen {
     @Override
     public void initGui() {
         stage.cancelGesture();
+        stage.presentIsland(null, 0);
         Keyboard.enableRepeatEvents(true);
         if (scrollByCategory == null || scrollByCategory.length != HudCenterSections.moduleTabs().length + HudCenterSections.Section.values().length) {
             scrollByCategory = new int[HudCenterSections.moduleTabs().length + HudCenterSections.Section.values().length];
@@ -413,8 +414,6 @@ public class MConfigHudScreen extends GuiScreen {
                     || plateScale < 0.999f
                     || (editing ? editGate < 0.98f : editGate > 0.02f);
 
-            if (!DownloadDynamicIsland.isDownloadActive()) DownloadDynamicIsland.renderEditorPreview();
-
             MusicInfoWidget info = MuoniumPlayerExtension.getInstance().musicInfo;
             MusicLyricsWidget lyrics = MuoniumPlayerExtension.getInstance().musicLyrics;
 
@@ -427,7 +426,7 @@ public class MConfigHudScreen extends GuiScreen {
             if (!mc.isWindowActive()) {
                 stage.cancelGesture();
             } else if (editing && !modeBusy) {
-                if (Mouse.isButtonDown(0)) stage.drag(mouseX, mouseY, hudSpaceWidth, hudSpaceHeight);
+                stage.updatePointer(Mouse.isButtonDown(0), mouseX, mouseY, hudSpaceWidth, hudSpaceHeight);
                 if (wheel != 0 && !overEditControls(mouseX, mouseY)
                         && stage.scroll(wheel, mouseX, mouseY, hudSpaceWidth, hudSpaceHeight)) {
                     HudConfig.save();
@@ -444,6 +443,7 @@ public class MConfigHudScreen extends GuiScreen {
                 updateColorPickerWhileDragging(mouseX, mouseY, panel);
             }
 
+            IslandEditorPreview.drawAlignment(stage, hudSpaceWidth, hudSpaceHeight, MConfigTheme.SNAP_PURPLE);
             if (hasLiveInfoPreview()) {
                 renderLiveInfoPreview(info);
             } else {
@@ -454,6 +454,12 @@ public class MConfigHudScreen extends GuiScreen {
             } else {
                 drawLyricsPlaceholder(fr, lyricRect, Math.max(editGate, 1f - editGate * 0.4f));
             }
+
+            // 位移和滑条先更新，再绘制本帧胶囊。编辑时让它高于卡片边线、低于弹出的设置控件。
+            boolean islandEditable = editing && !modeBusy && mc.isWindowActive();
+            boolean islandAboveFrames = islandEditable && !stage.hasSelection();
+            if (!islandAboveFrames) IslandEditorPreview.draw(stage, fr, mouseX, mouseY, islandEditable,
+                    editing && overEditControls(mouseX, mouseY));
 
             // ==== 配置页（编辑态淡出，缩放动画包住整块面板） ====
             float panelAlpha = plate * (1f - editGate);
@@ -498,6 +504,8 @@ public class MConfigHudScreen extends GuiScreen {
                 float outer = pushAlpha(editGate);
                 try {
                     drawStageOverlays(fr, infoRect, lyricRect, mouseX, mouseY);
+                    if (islandAboveFrames) IslandEditorPreview.draw(stage, fr, mouseX, mouseY, true,
+                            overEditControls(mouseX, mouseY));
                     drawDoneButton(mouseX, mouseY);
                 } finally {
                     layerAlpha = outer;
@@ -2126,7 +2134,10 @@ public class MConfigHudScreen extends GuiScreen {
     private int[] doneButtonBounds() {
         String label = "完成 · Esc 返回设置";
         int w = (FontManager.pf12 == null ? 120 : FontManager.pf12.getStringWidth(label)) + 30;
-        return new int[] { (width - w) / 2, height - 40, w, 26 };
+        int x = (width - w) / 2;
+        // 不让「完成」盖住拖到底边的胶囊；绘制和点击始终取同一矩形。
+        int y = stage.overlapsIsland(x, height - 44, w, 34) ? 14 : height - 40;
+        return new int[] { x, y, w, 26 };
     }
 
     private void activateCell(MRow row, Cell cell, int mouseX, int mouseY) {
@@ -2376,6 +2387,7 @@ public class MConfigHudScreen extends GuiScreen {
             return;
         }
         if (editing) {
+            if (editGate >= .98f && mc.isWindowActive() && IslandEditorPreview.key(stage, keyCode)) return;
             if (keyCode == Keyboard.KEY_ESCAPE && !stage.cancelGesture()) {
                 editing = false;
                 stage.clearSelection();

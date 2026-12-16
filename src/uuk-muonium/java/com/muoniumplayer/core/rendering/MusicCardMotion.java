@@ -77,5 +77,14 @@ final class MusicCardMotion {
     record Frame(double anchorX, double anchorY, double anchorWidth, double anchorHeight, double anchorAlpha,
                  double x, double y, double width, double height, double radius, double alpha,
                  double contentX, double contentY, double contentScale, double contentReveal, double motion) {
+        /** 在岛的局部坐标系平移整张展开卡，外壳、内容和交互热区共用结果。 */
+        Frame fit(double left, double top, double viewportWidth, double viewportHeight) {
+            double dx = Math.max(left, Math.min(x, left + viewportWidth - width)) - x;
+            double dy = Math.max(top, Math.min(y, top + viewportHeight - height)) - y;
+            if (dx == 0 && dy == 0) return this;
+            return new Frame(anchorX, anchorY, anchorWidth, anchorHeight, anchorAlpha,
+                    x + dx, y + dy, width, height, radius, alpha,
+                    contentX + dx, contentY + dy, contentScale, contentReveal, motion);
+        }
     }
 }
