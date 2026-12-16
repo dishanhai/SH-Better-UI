@@ -1,0 +1,121 @@
+name: RNEC native runtime
+
+on:
+  pull_request:
+    paths:
+      - 'native-execution-core/**'
+      - '.github/workflows/rnec.yml'
+  push:
+    paths:
+      - 'native-execution-core/**'
+      - '.github/workflows/rnec.yml'
+  workflow_dispatch:
+    inputs:
+      publish_packages:
+        description: Publish all six native variants to GitHub Packages
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  native:
+    name: ${{ matrix.platform }} / Java ${{ matrix.java }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { platform: windows-x86_64, runner: windows-2022, target: x86_64-pc-windows-msvc, java: '17' }
+          - { platform: windows-aarch64, runner: windows-11-arm, target: aarch64-pc-windows-msvc, java: '21' }
+          - { platform: linux-x86_64, runner: ubuntu-22.04, target: x86_64-unknown-linux-gnu, java: '17' }
+          - { platform: linux-aarch64, runner: ubuntu-22.04-arm, target: aarch64-unknown-linux-gnu, java: '21' }
+          - { platform: macos-x86_64, runner: macos-15-intel, target: x86_64-apple-darwin, java: '21' }
+          - { platform: macos-aarch64, runner: macos-15, target: aarch64-apple-darwin, java: '17' }
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: ${{ matrix.java }}
+      - uses: gradle/actions/setup-gradle@v6
+        with:
+          gradle-version: '8.8'
+      - name: Build, test and stage the native library
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+          RUSTUP_TOOLCHAIN: stable-${{ matrix.target }}
+          MACOSX_DEPLOYMENT_TARGET: '11.0'
+        run: |
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+          rustc -vV | grep -Fx "host: $TARGET"
+          gradle -p native-execution-core build --no-daemon --console=plain -Porg.gradle.java.installations.auto-detect=false
+      - name: Check Linux dependencies and glibc baseline
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          library=native-execution-core/target/release/librnec.so
+          ldd -r "$library" | tee "$RUNNER_TEMP/rnec-ldd.txt"
+          if grep -E 'not found|undefined symbol' "$RUNNER_TEMP/rnec-ldd.txt"; then exit 1; fi
+          maximum=$(readelf --version-info "$library" | sed -nE 's/.*Name: GLIBC_([0-9.]+).*/\1/p' | sort -V | tail -1)
+          test -n "$maximum"
+          test "$(printf '%s\n' "$maximum" 2.35 | sort -V | tail -1)" = "2.35"
+      - name: Confirm the staged platform for this job
+        shell: bash
+        env:
+          PLATFORM: ${{ matrix.platform }}
+        run: test -d "native-execution-core/build/native-resources/META-INF/rnec/$PLATFORM"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: ${{ matrix.platform }}
+          path: native-execution-core/build/native-resources/
+          if-no-files-found: error
+
+  protocol-asan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Fuzz protocol decoders with AddressSanitizer
+        working-directory: native-execution-core
+        run: |
+          rustup toolchain install nightly --profile minimal
+          cargo +stable install cargo-fuzz --locked
+          cargo +nightly fuzz run protocol --sanitizer address -- -max_total_time=45 -max_len=16384
+
+  publish:
+    if: github.event_name == 'workflow_dispatch' && inputs.publish_packages && github.ref == 'refs/heads/main'
+    needs: [native, protocol-asan]
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v6
+        with:
+          gradle-version: '8.8'
+      - uses: actions/download-artifact@v7
+        with:
+          path: native-execution-core/build/native-bundle
+      - name: Publish Java, Kotlin and platform classifiers
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gradle -p native-execution-core :java-api:publish :kotlin-api:publish --no-daemon \
+            -PnativeBundleDirectory=build/native-bundle \
+            "-PrnecMavenUrl=https://maven.pkg.github.com/$GITHUB_REPOSITORY"

@@ -1,0 +1,16 @@
+[package]
+name = "rnec-jni"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+build = "build.rs"
+
+[lib]
+name = "rnec"
+crate-type = ["cdylib"]
+
+[dependencies]
+rnec-core = { path = "../core" }
+jni-sys = "=0.3.0"

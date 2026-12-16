@@ -1,0 +1,91 @@
+# dishanhai. Constants use unsigned 32-bit values. The generator hashes the normalized contract.
+const ABI_VERSION 1
+const PROTOCOL_VERSION 1
+const COMMAND_MAGIC 1128615506
+const COMMAND_HEADER_BYTES 16
+const COMMAND_MAGIC_OFFSET 0
+const COMMAND_VERSION_OFFSET 4
+const COMMAND_COUNT_OFFSET 8
+const COMMAND_RESERVED_OFFSET 12
+const COMMAND_BYTES 32
+const COMMAND_OPERATION_OFFSET 0
+const COMMAND_INPUT_OFFSET 4
+const COMMAND_INPUT_LENGTH_OFFSET 8
+const COMMAND_OUTPUT_OFFSET 12
+const COMMAND_OUTPUT_LENGTH_OFFSET 16
+const COMMAND_PARAMETER_OFFSET 20
+const COMMAND_DEPENDENCY_OFFSET 24
+const COMMAND_FLAGS_OFFSET 28
+const COMMAND_PARALLEL 1
+const POLL_RECORD_BYTES 16
+const POLL_HANDLE_OFFSET 0
+const POLL_STATUS_OFFSET 8
+const POLL_LENGTH_OFFSET 12
+const STRUCTURE_RESULT_BYTES 16
+const STRUCTURE_MATCHES_OFFSET 0
+const STRUCTURE_MISMATCHES_OFFSET 4
+const STRUCTURE_FIRST_MISMATCH_OFFSET 8
+const STRUCTURE_SLOTS_OFFSET 12
+const DIAGNOSTIC_WORDS 17
+const BACKEND_SCALAR 0
+const BACKEND_SSE2 1
+const BACKEND_AVX2 2
+const BACKEND_AVX512 3
+const BACKEND_NEON 4
+const LZ4_HEADER_BYTES 4
+const LZ4_WORST_OVERHEAD 20
+const LZ4_WORST_PER_100 110
+const CAP_DIRECT 1
+const CAP_COMMANDS 2
+const CAP_TASKS 4
+const CAP_STRUCTURE 8
+const CAP_PARALLEL 16
+const CAP_MEMORY 32
+status OK 0
+status PENDING 1
+status INVALID_ARGUMENT 2
+status INVALID_HANDLE 3
+status UNSUPPORTED 4
+status BUFFER_TOO_SMALL 5
+status CLOSED 6
+status BACKPRESSURE 7
+status CANCELLED 8
+status DEADLINE 9
+status PANIC 10
+status DEPENDENCY 11
+status ALLOCATION 12
+operation AddI32 1 4 4 "little-endian i32 + parameter, wrapping"
+operation TransformPoints 2 32 8 "eight f32 per row: x y m00 m01 m10 m11 tx ty; two f32 out"
+operation HitTest 3 24 4 "six f32: x y left top right bottom; i32 0/1 out, half-open"
+operation Lerp 4 12 4 "three f32: start end fraction; one f32 out"
+operation MatchPairs 5 8 4 "two i32 block IDs per row; i32 0/1 out"
+operation Hash64 6 1 0 "FNV-1a over the byte range; one little-endian u64 out"
+operation CircleSdf 7 12 4 "three f32: x y radius; f32 signed distance out"
+operation TransformMat4 8 80 16 "four f32 coordinates, then row-major 4x4 f32 matrix; four f32 out"
+operation CompressLz4 9 1 0 "byte range to u32 compressed length followed by raw LZ4 block"
+native abiVersion int
+native fingerprint long
+native capabilities long
+native backend int
+native noop int
+native add int int:a int:b
+native lastStatus int
+native openContext long int:threads int:maxTasks int:maxBytes int:diagnostics
+native release int long:context long:handle
+native execute int long:context int:operation buffer:data int:input int:inputLength int:output int:outputLength int:parameter
+native executeBatch long long:context buffer:program buffer:data
+native allocate long long:context int:size int:alignment
+native transfer int long:context long:handle buffer:data int:offset int:length int:write
+native runNative int long:context long:handle int:operation int:input int:inputLength int:output int:outputLength int:parameter
+native loadStructure long long:context buffer:data int:length int:json
+native matchStructure int long:context long:structure buffer:data int:input int:inputLength int:output int:outputLength
+native encodeStructure int long:context long:structure buffer:data
+native decompressLz4 int long:context buffer:data int:input int:inputLength int:output int:outputLength
+native submit long long:context int:operation buffer:data int:offset int:length int:parameter int:priority long:timeoutNanos long:dependency
+native inspect long long:context long:task
+native waitForCompletion long long:context long:observed long:timeoutNanos
+native pollTasks int long:context buffer:records int:count
+native readTask int long:context long:task buffer:data
+native cancel int long:context long:task
+native diagnostics int long:context buffer:data
+native executeArray int int:operation array:input array:output int:parameter
