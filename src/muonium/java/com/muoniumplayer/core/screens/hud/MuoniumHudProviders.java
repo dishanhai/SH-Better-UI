@@ -25,8 +25,8 @@ import java.lang.reflect.Proxy;
  * {@link Hooks#persist()} 仍然调 {@code HudConfig.save()}，是为了 MUSIC 自己的 {@code hud.json}
  * 不至于和屏幕上看到的差太远。</p>
  *
- * <p>只注册两块：歌词卡与信息卡。灵动岛与频谱没有位置字段，编辑器里不参与拖动，
- * 与 {@link HudOverlayStage} 的口径一致。</p>
+ * <p>可选的外部编辑器只注册歌词卡与信息卡。灵动岛由内置 {@link HudOverlayStage}
+ * 按实绘轮廓拖动；其横向中心与顶部偏移不是此桥的可移动余量比例。</p>
  */
 public final class MuoniumHudProviders {
 

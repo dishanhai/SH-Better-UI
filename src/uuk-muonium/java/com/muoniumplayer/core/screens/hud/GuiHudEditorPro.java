@@ -420,6 +420,7 @@ public class GuiHudEditorPro extends GuiScreen {
     @Override
     public void initGui() {
         stage.cancelGesture();
+        stage.presentIsland(null, 0);
         Keyboard.enableRepeatEvents(true);
         if (scrollByCategory == null || scrollByCategory.length != HudSettingsModel.categories().length) {
             scrollByCategory = new int[HudSettingsModel.categories().length];
@@ -515,8 +516,6 @@ public class GuiHudEditorPro extends GuiScreen {
             // 缩放角标拖拽：改的是尺寸，取矩形前推进，本帧绘制与命中立即用新尺寸。
             if (!retiring) updatePanelResize(mouseX, mouseY, panelX, panelY);
 
-            if (!DownloadDynamicIsland.isDownloadActive()) DownloadDynamicIsland.renderEditorPreview();
-
             int wheel = Mouse.getDWheel();
             if (retiring || resetConfirmationVisible) wheel = 0;
             boolean overPanel = isInside(mouseX, mouseY, panelX, panelY, panelW, panelH);
@@ -545,12 +544,13 @@ public class GuiHudEditorPro extends GuiScreen {
             if (!mc.isWindowActive() || retiring) {
                 stage.cancelGesture();
             } else {
-                if (Mouse.isButtonDown(0)) stage.drag(mouseX, mouseY, hudSpaceWidth, hudSpaceHeight);
+                stage.updatePointer(Mouse.isButtonDown(0), mouseX, mouseY, hudSpaceWidth, hudSpaceHeight);
                 if (!uiBusy && stage.scroll(wheel, mouseX, mouseY, hudSpaceWidth, hudSpaceHeight)) HudConfig.save();
             }
             int[] infoRect = widgetRect(HudOverlayStage.Kind.INFO);
             int[] lyricRect = widgetRect(HudOverlayStage.Kind.LYRICS);
 
+            IslandEditorPreview.drawAlignment(stage, hudSpaceWidth, hudSpaceHeight, 0x558DDCFF);
             if (hasLiveInfoPreview()) {
                 renderLiveInfoPreview(info);
             } else {
@@ -561,7 +561,13 @@ public class GuiHudEditorPro extends GuiScreen {
             } else {
                 drawLyricsPlaceholder(fr, lyricRect[0], lyricRect[1], lyricRect[2], lyricRect[3]);
             }
+            boolean movingIsland = stage.isEngaged(HudOverlayStage.Kind.ISLAND);
+            boolean islandEditable = !retiring && !resetConfirmationVisible && mc.isWindowActive();
+            if (stage.hasSelection()) IslandEditorPreview.draw(stage, fr, mouseX, mouseY, islandEditable, uiBusy);
             drawStageOverlays(fr, infoRect, lyricRect, mouseX, mouseY);
+            if (!stage.hasSelection() && !movingIsland) {
+                IslandEditorPreview.draw(stage, fr, mouseX, mouseY, islandEditable, uiBusy);
+            }
 
             // ==== 设置面板 ====
             layerAlpha = plate;
@@ -595,6 +601,9 @@ public class GuiHudEditorPro extends GuiScreen {
                     layerAlpha = outer;
                 }
             }
+
+            // 旧版面板常驻，已捕获的胶囊从其上方经过，避免拖到一半从指针下消失。
+            if (movingIsland) IslandEditorPreview.draw(stage, fr, mouseX, mouseY, true, false);
 
             // 吸附参考线：中心线 / 屏幕边缘 / 两块之间的对齐，由舞台每帧给出。
             for (int[] guide : stage.guides) {
@@ -1775,6 +1784,7 @@ public class GuiHudEditorPro extends GuiScreen {
         int panelW = panel[2];
         int panelH = panel[3];
 
+        if (isInside(mouseX, mouseY, panelX, panelY, panelW, panelH)) stage.blurIsland();
         // 下拉展开时它是最顶层：点选项就选，点其它任何地方先收起并吞掉这一下 ——
         // 否则收起的那次点击会穿透到下面的行，把一个「只是想关掉」的动作变成一次误改。
         if (openChoice != null) {
@@ -2494,6 +2504,8 @@ public class GuiHudEditorPro extends GuiScreen {
             }
             return;
         }
+        if (editingColor == HudSettingsModel.ColorTarget.NONE && openChoice == null
+                && mc.isWindowActive() && IslandEditorPreview.key(stage, keyCode)) return;
         if (keyCode == Keyboard.KEY_ESCAPE || keyCode == Keyboard.KEY_RCONTROL) {
             beginRetire();
             return;

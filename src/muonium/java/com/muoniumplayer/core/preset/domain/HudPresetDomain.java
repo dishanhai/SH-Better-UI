@@ -52,7 +52,7 @@ public final class HudPresetDomain implements PresetDomain {
             .facet(Facet.SPECTRUM, "spectrumEnabled", "spectrumHudStyle", "spectrumInPlayer", "spectrumFullscreenStyle", "spectrumBarCountPreset",
                     "spectrumCustomBarCount", "spectrumColorSource", "spectrumOpacity", "spectrumHeight")
             .facet(Facet.MOTION, "playerFadeSpeed", "playerUiSwitchSpeed")
-            .facet(Facet.LAYOUT, "infoX", "infoY", "infoScale", "lyricX", "lyricY", "lyricScale", "lyricWidth", "lyricHeight", "dynamicIslandY", "lyricSearchUiScale")
+            .facet(Facet.LAYOUT, "infoX", "infoY", "infoScale", "lyricX", "lyricY", "lyricScale", "lyricWidth", "lyricHeight", "dynamicIslandX", "dynamicIslandY", "lyricSearchUiScale")
             .facet(Facet.PERFORMANCE, "glassBackdropScale", "glassRealtimeCapture", "worldLyricsQualityTier", "worldLyricsGlowTier", "worldLyricsHudDraw", "fullscreenLyricFluidStatic")
             .exclude("HUD 设置界面自己的状态，不是分享外观", "hudEditorUi", "hudEditorPanelX", "hudEditorPanelY", "hudEditorLastCategory", "hudEditorPanelScaleW", "hudEditorPanelScaleH")
             .exclude("辅助通知是本机偏好，不随分享外观预设覆盖", "islandAuxiliaryNotices")
@@ -130,7 +130,7 @@ public final class HudPresetDomain implements PresetDomain {
             /* 165 */ "fullscreenLyricFluidStatic", "worldLyricsGlowMode",
             /* 167 */ "islandMiniCardScale", "islandMusicShowsLyric", "islandHoverExpand",
             /* 170 */ "islandExpandTrigger",
-            /* 171 */ "islandMusicCapsuleMaxWidth"));
+            /* 171 */ "islandMusicCapsuleMaxWidth", "dynamicIslandX"));
     public String id() { return ID; }
     public String displayName() { return "HUD 与歌词"; }
     public int fragmentVersion() { return 1; }

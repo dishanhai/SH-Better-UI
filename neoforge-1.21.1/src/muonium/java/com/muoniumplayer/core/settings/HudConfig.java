@@ -483,6 +483,8 @@ public final class HudConfig {
      * 正值下移。负值允许略微上移，但clamp 后的下限保证入场滑动起点不穿出屏幕。
      */
     public static float dynamicIslandY = 0.0f;
+    /** 胶囊中心相对布局宽度的位置。旧配置居中；内容展开时不跟着左缘漂移。 */
+    public static float dynamicIslandX = .5f;
     /**
      * 歌曲信息卡的背景画法。0 = 默认（封面糊底 + 压暗），1 = 液态玻璃（真背景折射，
      * 走 GlassLook.Surface.INFO_CARD，受主题真玻璃强度与手机档闸约束），2 = 完全透明
@@ -869,6 +871,7 @@ public final class HudConfig {
         dynamicIslandEnabled = false;
         dynamicIslandScale = 0.88f;
         dynamicIslandY = 0.0f;
+        dynamicIslandX = .5f;
         dynamicIslandTextScale = 1.0f;
         dynamicIslandMaxWidth = 280.68964f;
         dynamicIslandProgressHeight = 1.35f;
@@ -1106,7 +1109,11 @@ public final class HudConfig {
             islandAuxiliaryNotices = getBoolean(o, "islandAuxiliaryNotices", islandAuxiliaryNotices);
             islandExpandTrigger = clampInt(getInt(o, "islandExpandTrigger", islandExpandTrigger), 0, ISLAND_EXPAND_TRIGGER_MAX);
             dynamicIslandScale = clamp(getFloat(o, "dynamicIslandScale", dynamicIslandScale), 0.60f, 1.35f);
-            dynamicIslandY = clamp(getFloat(o, "dynamicIslandY", dynamicIslandY), -20.0f, 400.0f);
+            float islandX = getFloat(o, "dynamicIslandX", dynamicIslandX);
+            float islandY = getFloat(o, "dynamicIslandY", dynamicIslandY);
+            dynamicIslandX = Float.isFinite(islandX) ? clamp01(islandX) : .5f;
+            // 配置可能在窗口创建前载入；实际可用高度随布局变化，交给绘制时约束。
+            dynamicIslandY = Float.isFinite(islandY) ? clamp(islandY, -20f, 16384f) : 0f;
             infoCardBackdrop = clampInt(getInt(o, "infoCardBackdrop", infoCardBackdrop), 0, INFO_CARD_BACKDROP_MAX);
             osdLyricColorFollowCover = getBoolean(o, "osdLyricColorFollowCover", osdLyricColorFollowCover);
             dynamicIslandTextScale = clamp(getFloat(o, "dynamicIslandTextScale", dynamicIslandTextScale), 0.82f, 1.18f);
@@ -1337,6 +1344,7 @@ public final class HudConfig {
             o.addProperty("islandAuxiliaryNotices", islandAuxiliaryNotices);
             o.addProperty("islandExpandTrigger", islandExpandTrigger);
             o.addProperty("dynamicIslandScale", dynamicIslandScale);
+            o.addProperty("dynamicIslandX", dynamicIslandX);
             o.addProperty("dynamicIslandY", dynamicIslandY);
             o.addProperty("infoCardBackdrop", infoCardBackdrop);
             o.addProperty("osdLyricColorFollowCover", osdLyricColorFollowCover);

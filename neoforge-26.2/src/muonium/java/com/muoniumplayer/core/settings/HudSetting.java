@@ -152,6 +152,11 @@ public enum HudSetting {
     }
 
     public float getMax() {
+        if (this == DYNAMIC_ISLAND_Y && com.muoniumplayer.api.OpenAPI.getInstance() != null) {
+            // 编辑器可以拖到原 400px 上限以下，滑条也应覆盖同一布局轴。
+            float height = (float) com.muoniumplayer.core.rendering.rendersystem.RenderSystem.getLayoutHeight();
+            if (Float.isFinite(height)) return Math.max(Math.max(max, height), HudConfig.dynamicIslandY);
+        }
         return max;
     }
 
@@ -241,7 +246,7 @@ public enum HudSetting {
     }
 
     public void setValue(float value) {
-        float clamped = Math.max(min, Math.min(max, value));
+        float clamped = Math.max(min, Math.min(getMax(), value));
         switch (this) {
             case CURRENT_LINE_SCALE: HudConfig.currentLineScale = clamped; break;
             case CURRENT_WORD_SCALE: HudConfig.currentWordScale = clamped; break;

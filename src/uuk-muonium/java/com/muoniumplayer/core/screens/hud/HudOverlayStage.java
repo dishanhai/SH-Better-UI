@@ -8,7 +8,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * HUD 叠加层（歌曲信息卡 / 桌面歌词）在编辑器里的「舞台」：点选、拖动、边缘缩放与吸附的
+ * HUD 叠加层（歌曲信息卡 / 桌面歌词 / 灵动岛）在编辑器里的「舞台」：点选、拖动、边缘缩放与吸附的
  * 状态机与几何。只做判定与数值，不画一笔 —— 渲染由 {@link GuiHudEditorPro} 拿这里的几何去画，
  * 「一份几何、两处消费」与设置面板那条纪律一致。
  *
@@ -25,13 +25,13 @@ import java.util.List;
  *   <li>所有改动只在松手时由调用方落一次盘（{@code HudConfig.save()}）。</li>
  * </ul>
  *
- * <p>绘制与鼠标事件均使用布局坐标。位置以可移动范围的比例存入 HudConfig。</p>
+ * <p>绘制与鼠标事件均使用布局坐标。信息卡与歌词用可移动范围比例；灵动岛沿用顶部像素偏移，横向存中心比例。</p>
  */
 final class HudOverlayStage {
 
-    /** 参与舞台的两块叠加层。灵动岛与频谱没有位置字段，只做只读预览，不进这张表。 */
+    /** 灵动岛由内容决定尺寸，只接收移动，不复用信息卡或歌词的缩放/快捷面板。 */
     enum Kind {
-        NONE, INFO, LYRICS
+        NONE, INFO, LYRICS, ISLAND
     }
 
     /** 拖拽进行中的角色：移动，或某个方向的缩放。 */
@@ -46,7 +46,7 @@ final class HudOverlayStage {
     /** 边缘/角落把手的命中带（从矩形边线往内外各延这么多像素）。 */
     private static final int HANDLE_BAND = 7;
     /** 吸附判定阈值（像素）。 */
-    private static final int SNAP_THRESHOLD = 8;
+    static final int SNAP_THRESHOLD = 8;
     /** 弱磁吸强度：越接近目标被拉得越狠，但永远拉不满（可无感拖离）。 */
     private static final double SNAP_STRENGTH = 0.35;
 
@@ -64,6 +64,12 @@ final class HudOverlayStage {
     private float originH;
     private float originScale;
     private int[] originRect;
+    private double[] island;
+    private double[] islandOrigin;
+    private double islandBase;
+    private boolean islandFocused;
+    private float undoIslandX, undoIslandY;
+    private boolean canUndoIsland;
     /** 本帧要画的参考线（1px 横/竖线）。 */
     final List<int[]> guides = new ArrayList<int[]>();
     /** 缩放期间跟随的尺寸读数（如 {@code 480 × 160}）；非缩放期间为 null。 */
@@ -80,6 +86,99 @@ final class HudOverlayStage {
     void clearSelection() {
         cancelGesture();
         selected = Kind.NONE;
+        islandFocused = false;
+    }
+
+    /** 由真实绘制结果更新热区；不拿紧凑锚点猜 FPS/时钟/下载行宽度。 */
+    void presentIsland(double[] bounds, double defaultTop) {
+        island = bounds;
+        islandBase = defaultTop;
+        if (bounds == null) {
+            if (engaged == Kind.ISLAND) cancelGesture();
+            blurIsland();
+        }
+    }
+
+    void blurIsland() {
+        islandFocused = false;
+        canUndoIsland = false;
+    }
+
+    boolean overIsland(int mx, int my) {
+        if (island == null) return false;
+        double radius = Math.min(island[4], Math.min(island[2], island[3]) * .5);
+        double dx = Math.max(0, Math.abs(mx - island[0] - island[2] * .5) - island[2] * .5 + radius);
+        double dy = Math.max(0, Math.abs(my - island[1] - island[3] * .5) - island[3] * .5 + radius);
+        return dx * dx + dy * dy <= radius * radius;
+    }
+
+    boolean overlapsIsland(int x, int y, int width, int height) {
+        return island != null && island[0] < x + width && island[0] + island[2] > x
+                && island[1] < y + height && island[1] + island[3] > y;
+    }
+
+    boolean movingIsland() {
+        return moved && engaged == Kind.ISLAND;
+    }
+
+    boolean islandFocused() {
+        return islandFocused;
+    }
+
+    boolean toggleIslandFocus() {
+        if (island == null || engaged != Kind.NONE) return false;
+        selected = Kind.NONE;
+        islandFocused = !islandFocused;
+        return true;
+    }
+
+    boolean canUndoIsland() {
+        return canUndoIsland && islandFocused && engaged == Kind.NONE;
+    }
+
+    boolean undoIsland() {
+        if (!canUndoIsland()) return false;
+        HudConfig.dynamicIslandX = undoIslandX;
+        HudConfig.dynamicIslandY = undoIslandY;
+        canUndoIsland = false;
+        return true;
+    }
+
+    private void rememberIsland(float x, float y) {
+        undoIslandX = x;
+        undoIslandY = y;
+        canUndoIsland = true;
+    }
+
+    boolean nudgeIsland(int dx, int dy, int screenW, int screenH) {
+        if (!islandFocused || island == null || engaged != Kind.NONE || screenW <= 0 || screenH <= 0) return false;
+        float x = HudConfig.dynamicIslandX, y = HudConfig.dynamicIslandY;
+        if (dx == 0 && dy == 0) {
+            HudConfig.dynamicIslandX = .5f;
+            HudConfig.dynamicIslandY = 0f;
+        } else {
+            // 连续按键可能在同一绘制帧内到达，基于刚更新的配置而不是旧帧的左上角。
+            if (dx != 0) {
+                double cx = clampIslandCenter(x * (double) screenW, screenW);
+                HudConfig.dynamicIslandX = (float) (clampIslandCenter(cx + dx, screenW) / screenW);
+            }
+            if (dy != 0) {
+                double top = clampIslandTop(y + islandBase, screenH);
+                HudConfig.dynamicIslandY = (float) (clampIslandTop(top + dy, screenH) - islandBase);
+            }
+        }
+        if (x == HudConfig.dynamicIslandX && y == HudConfig.dynamicIslandY) return false;
+        rememberIsland(x, y);
+        return true;
+    }
+
+    private double clampIslandCenter(double center, int width) {
+        double half = Math.min(width, island[2]) * .5;
+        return Math.max(half, Math.min(width - half, center));
+    }
+
+    private double clampIslandTop(double top, int height) {
+        return Math.max(0, Math.min(height - island[3], top));
     }
 
     boolean isEngaged(Kind kind) {
@@ -101,6 +200,16 @@ final class HudOverlayStage {
 
     void press(int mx, int my, int screenW, int screenH, int infoTitleWidth, int lyricsTitleWidth) {
         cancelGesture();
+        islandFocused = overIsland(mx, my);
+        if (islandFocused) {
+            selected = Kind.NONE;
+            engaged = Kind.ISLAND;
+            pointer.begin(0, mx, my);
+            islandOrigin = island;
+            originX = HudConfig.dynamicIslandX;
+            originY = HudConfig.dynamicIslandY;
+            return;
+        }
         int[] info = widgetRect(Kind.INFO, screenW, screenH);
         int[] lyrics = widgetRect(Kind.LYRICS, screenW, screenH);
         Kind hit;
@@ -124,6 +233,12 @@ final class HudOverlayStage {
         snapshotOrigin(hit);
     }
 
+    void updatePointer(boolean leftDown, int mx, int my, int screenW, int screenH) {
+        if (leftDown) drag(mx, my, screenW, screenH);
+        // 失去松手事件时不能把悬空预览带到下一次按下，更不能擅自保存。
+        else if (engaged == Kind.ISLAND) cancelGesture();
+    }
+
     void drag(int mx, int my, int screenW, int screenH) {
         if (pointer.move(0, mx, my) != null) applyDrag(screenW, screenH);
     }
@@ -134,7 +249,9 @@ final class HudOverlayStage {
         if (!moved && Math.abs(dx) <= SELECT_THRESHOLD && Math.abs(dy) <= SELECT_THRESHOLD) return;
         moved = true;
         guides.clear();
-        if (zone == Zone.MOVE) {
+        if (engaged == Kind.ISLAND) {
+            moveIsland(dx, dy, screenW, screenH);
+        } else if (zone == Zone.MOVE) {
             applyMove(engaged, dx, dy, screenW, screenH);
         } else {
             applyResize(engaged, dx, dy, screenW, screenH);
@@ -146,7 +263,8 @@ final class HudOverlayStage {
         if (pointer.release(0, mx, my) == null) return false;
         applyDrag(screenW, screenH);
         boolean dirty = moved && positionOrSizeChanged();
-        if (!moved && zone == Zone.MOVE) selected = selected == engaged ? Kind.NONE : engaged;
+        if (dirty && engaged == Kind.ISLAND) rememberIsland(originX, originY);
+        if (engaged != Kind.ISLAND && !moved && zone == Zone.MOVE) selected = selected == engaged ? Kind.NONE : engaged;
         endGesture();
         return dirty;
     }
@@ -161,6 +279,7 @@ final class HudOverlayStage {
 
     private void endGesture() {
         engaged = Kind.NONE;
+        islandOrigin = null;
         zone = Zone.MOVE;
         moved = false;
         guides.clear();
@@ -232,6 +351,7 @@ final class HudOverlayStage {
     }
 
     private boolean positionOrSizeChanged() {
+        if (engaged == Kind.ISLAND) return HudConfig.dynamicIslandX != originX || HudConfig.dynamicIslandY != originY;
         return engaged == Kind.INFO
                 ? HudConfig.infoX != originX || HudConfig.infoY != originY || HudConfig.infoScale != originScale
                 : HudConfig.lyricX != originX || HudConfig.lyricY != originY || HudConfig.lyricScale != originScale
@@ -239,7 +359,10 @@ final class HudOverlayStage {
     }
 
     private void restoreOrigin() {
-        if (engaged == Kind.INFO) {
+        if (engaged == Kind.ISLAND) {
+            HudConfig.dynamicIslandX = originX;
+            HudConfig.dynamicIslandY = originY;
+        } else if (engaged == Kind.INFO) {
             HudConfig.infoX = originX;
             HudConfig.infoY = originY;
             HudConfig.infoScale = originScale;
@@ -250,6 +373,18 @@ final class HudOverlayStage {
             HudConfig.lyricWidth = originW;
             HudConfig.lyricHeight = originH;
         }
+    }
+
+    private void moveIsland(int dx, int dy, int screenW, int screenH) {
+        if (screenW <= 0 || screenH <= 0) return;
+        // 用按下时的实绘轮廓保留抓取偏移，按最新轮廓限位。
+        // 中线仅作视觉参考，不让吸附改变光标下的读数位置。
+        double cx = islandOrigin[0] + islandOrigin[2] * .5 + dx;
+        double top = islandOrigin[1] + dy;
+        HudConfig.dynamicIslandX = dx == 0 ? originX
+                : (float) (clampIslandCenter(cx, screenW) / screenW);
+        HudConfig.dynamicIslandY = dy == 0 ? originY
+                : (float) (clampIslandTop(top, screenH) - islandBase);
     }
 
     private void applyMove(Kind kind, int dx, int dy, int screenW, int screenH) {
@@ -362,7 +497,7 @@ final class HudOverlayStage {
     }
 
     boolean scroll(int wheel, int mx, int my, int screenW, int screenH) {
-        if (wheel == 0 || engaged != Kind.NONE) return false;
+        if (wheel == 0 || engaged != Kind.NONE || overIsland(mx, my)) return false;
         int[] info = widgetRect(Kind.INFO, screenW, screenH);
         int[] lyrics = widgetRect(Kind.LYRICS, screenW, screenH);
         Kind over = kindAt(mx, my, info, lyrics);

@@ -75,6 +75,13 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
     private static final double COMPACT_WIDTH = 40.0;
     private static final double COMPACT_HEIGHT = 16.0;
     private static final double TOP_MARGIN = 6.0;
+
+    public static double defaultTop() {
+        return getStyle() == DynamicIslandStyle.BOUNCE ? BounceIslandMath.TOP : TOP_MARGIN;
+    }
+
+    // 预览不能写入播放器转场和聊天命中的实时锚点。
+    private double[] editorBounds;
     private static final double MIN_AUTO_TEXT_SCALE = .62;
     private static final double MAX_TEXT_SCALE = 1.18;
     private static final double CONTENT_CHANGE_SLIDE = 4.5;
@@ -681,11 +688,8 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
         // 停滞的解码器会停止移动进度条；下方的看门狗正是对此作出响应。
         // 锚点恒按布局轴上报（与岛渲染同一轴），不随 FIXED_SCALE 状态翻转；
         // 消费方（播放器转场、岛内搜索）用 WindowAdaptiveScale.islandToCurrent* 折算。
-        double centerX = RenderSystem.getLayoutWidth() * .5;
-        double x = centerX - width * .5;
-        // 与 drawIsland 的 topMargin 同一公式：转场落点、岛内搜索起点必须落在岛真实的位置上。
-        double y = (bounceStyle ? BounceIslandMath.TOP : TOP_MARGIN)
-                + DynamicIslandMath.clamp(HudConfig.dynamicIslandY, -20.0, 400.0);
+        double x = DynamicIslandLayoutCalculator.centerX(RenderSystem.getLayoutWidth(), width) - width * .5;
+        double y = DynamicIslandLayoutCalculator.top(RenderSystem.getLayoutHeight(), height, defaultTop());
         return new double[]{x, y, width, height, localRadius * configuredScale};
     }
 
@@ -719,6 +723,21 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
     // 它。直接完成该状态通道；否则岛屿会一直停留在"转码中"，
     public static void renderEditorPreview() {
         INSTANCE.renderPreviewInternal();
+    }
+
+    /** 给两个 HUD 编辑入口返回本次实际绘制的 [x, y, w, h, radius]，单位为布局像素。 */
+    public static double[] renderEditorIsland() {
+        // 下载在 Screen 之后由全局覆盖层独占，不重画或用静态占位代替它。
+        if (isDownloadActive()) {
+            if (INSTANCE.visibility <= .72 || LIVE_ANCHOR_BOUNDS[2] <= 1.0) return null;
+            double[] bounds = LIVE_ANCHOR_BOUNDS.clone();
+            bounds[0] = DynamicIslandLayoutCalculator.centerX(RenderSystem.getLayoutWidth(), bounds[2]) - bounds[2] * .5;
+            bounds[1] = DynamicIslandLayoutCalculator.top(RenderSystem.getLayoutHeight(), bounds[3], defaultTop());
+            return bounds;
+        }
+        INSTANCE.editorBounds = null;
+        renderEditorPreview();
+        return INSTANCE.editorBounds;
     }
 
     // 直到停滞看门狗把成功的解码误报为无响应。
@@ -2377,7 +2396,7 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
             width = expandedWidth;
             height = expandedHeight;
         }
-        double centerX = screenWidth * .5;
+        double centerX = DynamicIslandLayoutCalculator.centerX(screenWidth, width * configuredScale);
         MusicCardMotion.Frame anchorFrame = null;
         MusicCardMotion.Frame cardFrame = null;
         MusicCardMotionBlur.Sample cardMotion = MusicCardMotionBlur.Sample.STILL;
@@ -2425,12 +2444,14 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
                     * (.28 + .72 * Math.min(1.0, Math.abs(wave) * 1.8));
         }
 
-        double visibilityEase = DynamicIslandMath.smoothStep(alpha);
+        // 预览透明度（尤其关闭时的 46%）不是入场进度，否则胶囊会向上偏半个身位。
+        double visibilityEase = preview ? 1.0 : DynamicIslandMath.smoothStep(alpha);
         // 回弹胶囊的静息位置比其他样式低 1px；入场滑动的起点跟着一起挪，否则收起高度会出现两套。
         // 玩家的「灵动岛位置」偏移直接加在静息 y 上：入场滑动、缩放锚点、实时轮廓换算
         // 全部从 topMargin 派生，一处相加全链路一致。
-        double topMargin = (bounce ? BounceIslandMath.TOP : TOP_MARGIN)
-                + DynamicIslandMath.clamp(HudConfig.dynamicIslandY, -20.0, 400.0);
+        centerX = DynamicIslandLayoutCalculator.centerX(screenWidth, width * configuredScale);
+        double topMargin = DynamicIslandLayoutCalculator.top(RenderSystem.getLayoutHeight(), height * configuredScale,
+                bounce ? BounceIslandMath.TOP : TOP_MARGIN);
         double y = topMargin - (height + 11.0) * (1.0 - visibilityEase);
         double anchorOriginY = y;
         if (anchorFrame != null) y += anchorFrame.anchorY();
@@ -2478,22 +2499,28 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
                 : liquidGlass ? Math.min(16.0, height * .40) : height * .5;
         // 记录变换后的确切轮廓。播放器过渡必须从这个
         // 形状开始，而不是从与当前驻留灵动岛不匹配的紧凑胶囊开始。
+        double[] shell = preview ? (editorBounds = new double[5]) : LIVE_ANCHOR_BOUNDS;
+        double shellScale = configuredScale * entryScale;
+        double shellCenterY = topMargin + configuredScale * (y + height * .5 - topMargin);
+        shell[0] = centerX + (x - centerX) * shellScale;
+        shell[1] = shellCenterY - height * shellScale * .5;
+        shell[2] = width * shellScale;
+        shell[3] = height * shellScale;
+        shell[4] = radius * shellScale;
         if (!preview) {
             liveAnchorLocalWidth = width;
             liveAnchorLocalHeight = height;
-            double renderedScale = configuredScale * entryScale;
-            double renderedCenterY = topMargin + configuredScale * (y + height * .5 - topMargin);
-            LIVE_ANCHOR_BOUNDS[0] = centerX - width * renderedScale * .5;
-            LIVE_ANCHOR_BOUNDS[1] = renderedCenterY - height * renderedScale * .5;
-            LIVE_ANCHOR_BOUNDS[2] = width * renderedScale;
-            LIVE_ANCHOR_BOUNDS[3] = height * renderedScale;
-            LIVE_ANCHOR_BOUNDS[4] = radius * renderedScale;
             MUSIC_CARD_ANCHOR_BOUNDS = anchorFrame == null || anchorFrame.anchorAlpha() <= .05
                     ? null : LIVE_ANCHOR_BOUNDS.clone();
         }
         if (anchorFrame != null) {
             cardFrame = MusicCardMotion.frame(cardTransition, centerX, anchorOriginY, cardBaseWidth, cardBaseHeight,
                     compactWidth, compactHeight, cardFittedScale, musicCardInteraction.contentReveal());
+            // 以同一外层矩阵反算可用区域：只移动展开的卡片，保留胶囊落点和进度条命中。
+            double localLeft = centerX - centerX / shellScale;
+            double localTop = y + height * .5 - shellCenterY / shellScale;
+            cardFrame = cardFrame.fit(localLeft, localTop, screenWidth / shellScale,
+                    RenderSystem.getLayoutHeight() / shellScale);
             cardMotion = musicCardMotionBlur.advance(cardFrame, System.nanoTime());
             if (cardFrame.contentReveal() > .08 && alpha > .75f) {
                 MusicCapsuleCard.tickTrackTransition((float) Math.min(40.0,
@@ -3901,11 +3928,9 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
     /** 卡片与当前窗口可用区域一起收口，位置偏移和整体岛缩放同样计入。 */
     private float fitMusicCardScale() {
         double configuredScale = DynamicIslandMath.clamp(HudConfig.dynamicIslandScale, .60, 1.35);
-        double top = (getStyle() == DynamicIslandStyle.BOUNCE ? BounceIslandMath.TOP : TOP_MARGIN)
-                + DynamicIslandMath.clamp(HudConfig.dynamicIslandY, -20.0, 400.0);
         double availableWidth = Math.max(1.0, (RenderSystem.getLayoutWidth() - 24.0) / configuredScale);
-        double availableHeight = Math.max(1.0, (RenderSystem.getLayoutHeight() - Math.max(6.0, top) - 12.0)
-                / configuredScale);
+        // 靠近底边时展开卡可以平移回视口，不能用锚点下方的剩余高度把整张卡缩到 10%。
+        double availableHeight = Math.max(1.0, (RenderSystem.getLayoutHeight() - 18.0) / configuredScale);
         double compactHeight = getStyle() == DynamicIslandStyle.BOUNCE ? BounceIslandMath.ROW_HEIGHT
                 : getStyle() == DynamicIslandStyle.COMPACT ? 14.0 : COMPACT_HEIGHT;
         double fit = Math.min(availableWidth / MusicCapsuleCard.CARD_WIDTH,
