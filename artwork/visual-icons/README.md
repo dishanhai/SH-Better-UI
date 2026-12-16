@@ -18,6 +18,7 @@ python scripts/render-visual-icons.py --check
 Use Python 3 and Inkscape 1.4 (the exporter used for the committed PNGs).
 The byte-exact check intentionally reports changes in the exporter's output.
 On Windows, if Inkscape is not on PATH, pass `--inkscape "C:\Program Files\Inkscape\bin\inkscape.exe"`.
+For a single icon, add `--icon <id>` to render or verify only its own textures.
 
 Keep the generated PNGs under their existing resource IDs:
 

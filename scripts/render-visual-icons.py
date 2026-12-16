@@ -52,12 +52,17 @@ def render(binary, master, size, target):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check", action="store_true", help="verify without rewriting files")
+    parser.add_argument("--icon", help="render or verify only this SVG stem")
     parser.add_argument("--inkscape", default="inkscape", help="Inkscape binary or absolute path")
     args = parser.parse_args()
     binary = shutil.which(args.inkscape)
     if not binary:
         parser.error("Inkscape is required to regenerate or verify these files")
     masters = sorted(MASTER.glob("*.svg"))
+    if args.icon:
+        masters = [master for master in masters if master.stem == args.icon]
+        if not masters:
+            parser.error(f"no SVG master named {args.icon!r}")
     if not masters:
         parser.error("no SVG masters found")
     outputs = {}
