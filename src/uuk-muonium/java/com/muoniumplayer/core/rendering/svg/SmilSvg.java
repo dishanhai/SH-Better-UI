@@ -19,6 +19,7 @@ import io.github.humbleui.skija.PathMeasure;
 import io.github.humbleui.skija.Shader;
 import io.github.humbleui.types.RRect;
 import io.github.humbleui.types.Rect;
+import io.github.humbleui.types.Point;
 
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
@@ -27,6 +28,8 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.LinkedHashSet;
+import java.util.Locale;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -53,9 +56,9 @@ import java.util.concurrent.ConcurrentHashMap;
  * <ul>
  *   <li>几何：{@code path/@d}、{@code rect}（含 {@code rx/ry}）、{@code ellipse}、{@code circle}；</li>
  *   <li>绘制：{@code fill}（颜色 / {@code none} / {@code url(#线性渐变)}）、{@code stroke}、
- *       {@code stroke-width}、{@code stroke-linecap}、{@code stroke-linejoin}、
+ *       {@code fill-opacity}、{@code stroke-opacity}、{@code stroke-width}、{@code stroke-linecap}、{@code stroke-linejoin}、
  *       {@code stroke-dasharray}、{@code stroke-dashoffset}、{@code fill-rule}，
- *       以及从父节点继承的这些属性；</li>
+ *       以及从父节点继承的这些属性，支持线性渐变和同心径向渐变；</li>
  *   <li>变换：{@code translate} / {@code scale} / {@code rotate} / {@code matrix} 的函数列表；</li>
  *   <li>裁剪：{@code clip-path="url(#id)"}，被引用的 {@code clipPath} 画在 {@code defs} 里；</li>
  *   <li>动画：{@code attributeName} 为 {@code transform}（{@code type=translate|scale|rotate|matrix}）、
@@ -65,7 +68,7 @@ import java.util.concurrent.ConcurrentHashMap;
  *       {@code discrete}、{@code paced}。</li>
  * </ul>
  *
- * <p>没实现的一律<b>忽略而不是猜</b>：滤镜、遮罩、文字、{@code use}、径向渐变都不在这批素材里，
+ * <p>没实现的一律<b>忽略而不是猜</b>：滤镜、遮罩、文字和 {@code use} 都不在这批素材里，
  * 真遇上了就是少画一点，不该由一个图标拖垮界面。</p>
  *
  * <h2>组不透明度：乘进子树，不开图层</h2>
@@ -76,7 +79,7 @@ import java.util.concurrent.ConcurrentHashMap;
  * 拿一个图标的半透明层级去换每帧一块显存不划算。素材本身是扁平描线风格的图标，
  * 互叠的部分极少，肉眼分不出来。</p>
  */
-public final class SmilSvg {
+public final class SmilSvg implements AutoCloseable {
 
     /** 资源路径 → 解析好的那份。 */
     private static final Map<String, SmilSvg> CACHE = new ConcurrentHashMap<>();
@@ -108,6 +111,7 @@ public final class SmilSvg {
     /** 量出来的墨迹盒（文档坐标系）。用它才能把图标撑满目标框：素材里 padding 多得很。 */
     private final double contentX, contentY, contentW, contentH;
     private final double durationSeconds;
+    private final boolean animated;
 
     private SmilSvg(Element svg) {
         double[] vb = parseFloats(svg.attr("viewBox", "0 0 100 100"));
@@ -126,15 +130,9 @@ public final class SmilSvg {
         // 根元素自己的 presentation 属性也参与继承：这五份素材都写的是 <svg fill="none">，
         // 少了这一步，只写 stroke 不写 fill 的笔画会被按 SVG 默认值填成实心黑块。
         State initial = new State().inherit(svg);
+        harvest(svg);
         double maxEnd = 0.0;
         for (Element child : svg.children) {
-            String tag = child.localTag();
-            if ("defs".equals(tag) || "title".equals(tag) || "desc".equals(tag) || "style".equals(tag)) {
-                // defs 里只有被 url(#) 引用的东西才画：clipPath 与渐变收进资源表，
-                // 其余那一大堆模板副本照规范就是不显示的 —— 跟着画会和浏览器对不上。
-                harvest(child);
-                continue;
-            }
             Node node = build(child, initial);
             if (node != null) {
                 roots.add(node);
@@ -144,6 +142,7 @@ public final class SmilSvg {
             maxEnd = Math.max(maxEnd, root.lastEnd);
         }
         durationSeconds = maxEnd > 0 ? maxEnd : 1.0;
+        animated = roots.stream().anyMatch(Node::animated);
 
         double[] box = measureContent();
         contentX = box[0];
@@ -215,6 +214,97 @@ public final class SmilSvg {
         }
     }
 
+    /** Compile bounded resource-pack input. Compiled geometry is render-thread owned and reusable. */
+    public static Compiled compile(String text) {
+        if (text.length() > 1_048_576) throw new IllegalArgumentException("SVG exceeds the source budget");
+        var root = SmilXml.parse(text);
+        if (!"svg".equals(root.localTag())) throw new IllegalArgumentException("Expected an SVG root");
+        var diagnostics = new LinkedHashSet<String>();
+        validate(root, diagnostics);
+        var scene = new SmilSvg(root);
+        if (scene.roots.isEmpty()) {
+            scene.close();
+            throw new IllegalArgumentException("SVG has no renderable geometry");
+        }
+        return new Compiled(scene, List.copyOf(diagnostics));
+    }
+
+    public record Compiled(SmilSvg scene, List<String> diagnostics) {}
+
+    private static final Set<String> SUPPORTED = Set.of("svg", "g", "defs", "title", "desc", "path", "rect", "circle",
+            "ellipse", "line", "polyline", "polygon", "linearGradient", "radialGradient", "stop", "clipPath",
+            "animate", "animateTransform", "animateMotion", "set");
+    private static final java.util.regex.Pattern LOCAL_PAINT = java.util.regex.Pattern.compile(
+            "url\\(\\s*['\"]?#[A-Za-z0-9_.:-]+['\"]?\\s*\\)", java.util.regex.Pattern.CASE_INSENSITIVE);
+
+    private static void validate(Element element, Set<String> diagnostics) {
+        var tag = element.localTag();
+        boolean radial = "radialGradient".equals(tag);
+        if ("script".equalsIgnoreCase(tag) || "foreignObject".equalsIgnoreCase(tag)) {
+            throw new IllegalArgumentException("Disallowed SVG element: " + tag);
+        }
+        if (!SUPPORTED.contains(tag)) diagnostics.add("Unsupported SVG element: " + tag);
+        if (isAnimation(tag) && ("animate".equals(tag) || "set".equals(tag))
+                && Channel.targetOf(element.attr("attributeName")) == Channel.UNSUPPORTED) {
+            diagnostics.add("Unsupported SVG animation attribute: " + element.attr("attributeName"));
+        }
+        for (var entry : element.attributes.entrySet()) {
+            var key = entry.getKey().substring(entry.getKey().lastIndexOf(':') + 1).toLowerCase(Locale.ROOT);
+            var value = entry.getValue().trim();
+            if (key.startsWith("on") || key.equals("href") && !value.startsWith("#")
+                    || key.equals("base") || LOCAL_PAINT.matcher(value).replaceAll("").toLowerCase(Locale.ROOT).contains("url(")) {
+                throw new IllegalArgumentException("Disallowed SVG attribute: " + entry.getKey());
+            }
+            if (key.equals("class") || key.equals("style") || key.equals("mask") || key.equals("filter")
+                    || key.startsWith("marker") || key.equals("preserveaspectratio")
+                    || entry.getKey().contains("bind-") && !"uge:bind-opacity".equals(entry.getKey())) {
+                diagnostics.add("Unsupported SVG attribute: " + entry.getKey());
+            }
+            if (radial) {
+                switch (key) {
+                    case "fx", "fy", "fr", "gradienttransform", "href" ->
+                            diagnostics.add("Unsupported SVG radial gradient attribute: " + entry.getKey());
+                    case "spreadmethod" -> {
+                        if (!"pad".equals(value)) diagnostics.add("Unsupported SVG radial gradient spread method: " + value);
+                    }
+                    case "gradientunits" -> {
+                        if (!"objectBoundingBox".equals(value) && !"userSpaceOnUse".equals(value)) {
+                            diagnostics.add("Unknown SVG radial gradient units: " + value);
+                        }
+                    }
+                    case "cx", "cy", "r" -> {
+                        double coordinate = parseNumber(value, Double.NaN);
+                        if (!Float.isFinite((float) coordinate) || key.equals("r") && coordinate < 0) {
+                            diagnostics.add("Unsupported SVG radial gradient length: " + entry.getKey() + "=" + value);
+                        }
+                    }
+                    default -> { }
+                }
+            }
+        }
+        for (var child : element.children) {
+            if ((radial || "linearGradient".equals(tag) || "stop".equals(tag)) && isAnimation(child.localTag())) {
+                diagnostics.add("Unsupported SVG gradient animation: " + child.attr("attributeName", child.localTag()));
+            }
+            validate(child, diagnostics);
+        }
+    }
+
+    private static boolean isAnimation(String tag) {
+        return "animate".equals(tag) || "animateTransform".equals(tag) || "animateMotion".equals(tag) || "set".equals(tag);
+    }
+
+    public boolean animated() { return animated; }
+
+    @Override
+    public void close() {
+        for (var node : roots) node.close();
+        clips.values().forEach(Path::close);
+        roots.clear();
+        clips.clear();
+        gradients.clear();
+    }
+
     private static String readResource(String path) {
         try (InputStream input = SmilSvg.class.getResourceAsStream(path)) {
             if (input == null) {
@@ -236,6 +326,18 @@ public final class SmilSvg {
     public double duration() {
         return durationSeconds;
     }
+
+    /** SVG viewBox layout, independent of the animation's ink bounds. */
+    public boolean drawViewport(Canvas canvas, double time, double left, double top, double width, double height) {
+        return drawViewport(canvas, time, left, top, width, height, Map.of());
+    }
+
+    public boolean drawViewport(Canvas canvas, double time, double left, double top, double width, double height,
+                                Map<String, ?> values) {
+        return render(canvas, time, left, top, width, height, 1f, 0, true, values);
+    }
+
+    public double aspectRatio() { return viewBoxW / viewBoxH; }
 
     /**
      * 量出来的墨迹盒 {@code [x, y, 宽, 高]}（文档坐标系）。只给测试与离线出图用：
@@ -385,15 +487,22 @@ public final class SmilSvg {
      */
     boolean render(Canvas canvas, double timeSeconds, double left, double top,
                    double width, double height, float alpha, int tintColor) {
+        return render(canvas, timeSeconds, left, top, width, height, alpha, tintColor, false, Map.of());
+    }
+
+    private boolean render(Canvas canvas, double timeSeconds, double left, double top,
+                           double width, double height, float alpha, int tintColor, boolean viewport, Map<String, ?> values) {
         if (canvas == null) {
             return false;
         }
-        double scale = Math.min(width / contentW, height / contentH);
+        double w = viewport ? viewBoxW : contentW;
+        double h = viewport ? viewBoxH : contentH;
+        double scale = Math.min(width / w, height / h);
         if (!(scale > 0)) {
             return false;
         }
-        double drawnW = contentW * scale;
-        double drawnH = contentH * scale;
+        double drawnW = w * scale;
+        double drawnH = h * scale;
         int base = canvas.getSaveCount();
         // 渲染只在主线程发生（见调用方），复用一支共享 Paint 省掉每帧的 JNI 分配 +
         // close；paintLeaf 每次画完都会把 effect/shader 清干净，无状态外泄。
@@ -408,14 +517,15 @@ public final class SmilSvg {
             canvas.save();
             canvas.translate((float) (left + (width - drawnW) * .5), (float) (top + (height - drawnH) * .5));
             canvas.scale((float) scale, (float) scale);
-            canvas.translate((float) -contentX, (float) -contentY);
+            if (viewport) canvas.clipRect(Rect.makeWH((float) w, (float) h));
+            canvas.translate((float) -(viewport ? viewBoxX : contentX), (float) -(viewport ? viewBoxY : contentY));
             double time = Math.max(0.0, timeSeconds);
             // 染色必须先把 alpha 抬成不透明：主题色常常只带 RGB（网易云主题的 ACCENT 就是
             // 0x00RRGGBB），而乘 alpha 走的是「乘掉颜色自带的 alpha」那一条 —— 不这么补的话
             // 染出来的每一笔 alpha 都是 0，整枚图标画了等于没画。
             int tint = tintColor == 0 ? 0 : tintColor | 0xFF000000;
             for (Node node : roots) {
-                draw(canvas, node, time, (float) Math.min(1.0, alpha), paint, tint);
+                draw(canvas, node, time, (float) Math.min(1.0, alpha), paint, tint, values);
             }
         } catch (Throwable ignored) {
             return false;
@@ -425,8 +535,7 @@ public final class SmilSvg {
         return true;
     }
 
-    private void draw(Canvas canvas, Node node, double time, float inherited,
-                      Paint paint, int tint) {
+    private static Frame sample(Node node, double time, Map<String, ?> values) {
         Matrix33 matrix = node.matrix;
         double opacity = node.opacity;
         boolean inline = node.inline;
@@ -477,26 +586,102 @@ public final class SmilSvg {
                     break;
             }
         }
-        float alpha = (float) (inherited * clamp01(opacity));
-        if (!inline || alpha <= 0.004f) {
+        if (node.opacityBinding != null) {
+            Object value = values.get(node.opacityBinding);
+            if (value instanceof Boolean flag) opacity = flag ? 1 : 0;
+            if (value instanceof Number number) {
+                double fraction = number.doubleValue();
+                if (Double.isFinite(fraction)) opacity = clamp01(fraction);
+            }
+        }
+        return new Frame(matrix, opacity, inline, dashArray, dashOffset, strokeWidth, fill, stroke, gradient, strokeGradient);
+    }
+
+    private record Frame(Matrix33 matrix, double opacity, boolean inline, String dashArray, String dashOffset,
+                         double strokeWidth, int fill, int stroke, Gradient gradient, Gradient strokeGradient) {}
+
+    private void draw(Canvas canvas, Node node, double time, float inherited, Paint paint, int tint, Map<String, ?> values) {
+        var frame = sample(node, time, values);
+        float alpha = (float) (inherited * clamp01(frame.opacity));
+        if (!frame.inline || alpha <= 0.004f) {
             return;   // 全透明就不必再往下走，但父节点的矩阵也不该带给孩子 —— 这里直接砍掉整枝。
         }
 
         int save = canvas.getSaveCount();
         canvas.save();
-        canvas.concat(matrix);
+        canvas.concat(frame.matrix);
         Path clip = node.clip;
         if (clip != null) {
             canvas.clipPath(clip, ClipMode.INTERSECT, true);
         }
         if (node.geometry != null) {
-            paintLeaf(canvas, node, paint, alpha, strokeWidth, dashArray, dashOffset,
-                    fill, stroke, tint, gradient, strokeGradient);
+            paintLeaf(canvas, node, paint, alpha, frame.strokeWidth, frame.dashArray, frame.dashOffset,
+                    frame.fill, frame.stroke, tint, frame.gradient, frame.strokeGradient);
         }
         for (Node child : node.children) {
-            draw(canvas, child, time, alpha, paint, tint);
+            draw(canvas, child, time, alpha, paint, tint, values);
         }
         canvas.restoreToCount(save);
+    }
+
+    /** Select the frontmost painted element or its closest semantic ancestor. */
+    public String hit(double time, double width, double height, double x, double y, Set<String> targets) {
+        return hit(time, width, height, x, y, targets, Map.of());
+    }
+
+    public String hit(double time, double width, double height, double x, double y, Set<String> targets, Map<String, ?> values) {
+        if (targets.isEmpty() || width <= 0 || height <= 0) return null;
+        double scale = Math.min(width / viewBoxW, height / viewBoxH);
+        double vx = (x - (width - viewBoxW * scale) * .5) / scale;
+        double vy = (y - (height - viewBoxH * scale) * .5) / scale;
+        if (vx < 0 || vy < 0 || vx >= viewBoxW || vy >= viewBoxH) return null;
+        for (int i = roots.size() - 1; i >= 0; i--) {
+            var result = hit(roots.get(i), time, vx + viewBoxX, vy + viewBoxY, 1, null, targets, values);
+            if (result != null) return result.isEmpty() ? null : result;
+        }
+        return null;
+    }
+
+    private String hit(Node node, double time, double x, double y, double alpha,
+                       String ancestor, Set<String> targets, Map<String, ?> values) {
+        var frame = sample(node, time, values);
+        double opacity = alpha * clamp01(frame.opacity);
+        if (!frame.inline || opacity <= .004f) return null;
+        var m = frame.matrix._mat;
+        double det = (double) m[0] * m[4] - (double) m[1] * m[3];
+        if (det == 0) return null;
+        double dx = x - m[2], dy = y - m[5];
+        float px = (float) ((m[4] * dx - m[1] * dy) / det);
+        float py = (float) ((m[0] * dy - m[3] * dx) / det);
+        if (node.clip != null && !node.clip.contains(px, py)) return null;
+        var target = targets.contains(node.id) ? node.id : ancestor;
+        for (int i = node.children.size() - 1; i >= 0; i--) {
+            var result = hit(node.children.get(i), time, px, py, opacity, target, targets, values);
+            if (result != null) return result;
+        }
+        var path = node.geometry;
+        if (path == null || !node.pointerEvents) return null;
+        if (hasPaint(frame.fill, frame.gradient, (float) opacity * node.fillOpacity) && path.contains(px, py)) {
+            return target == null ? "" : target;
+        }
+        if (frame.strokeWidth > 0 && hasPaint(frame.stroke, frame.strokeGradient, (float) opacity * node.strokeOpacity)) {
+            try (var paint = new Paint(); var outline = new PathBuilder()) {
+                paint.setMode(PaintMode.STROKE).setStrokeWidth((float) frame.strokeWidth)
+                        .setStrokeCap(node.lineCap).setStrokeJoin(node.lineJoin);
+                applyDash(paint, frame.dashArray, frame.dashOffset, dashUnit(node));
+                if (path.fillWithPaint(paint, outline)) {
+                    try (var shape = outline.snapshot()) {
+                        if (shape.contains(px, py)) return target == null ? "" : target;
+                    }
+                }
+            }
+        }
+        return null;
+    }
+
+    private static boolean hasPaint(int color, Gradient gradient, float alpha) {
+        int sourceAlpha = gradient == null ? color >>> 24 : gradient.maxAlpha;
+        return sourceAlpha * alpha >= 1;
     }
 
     private void paintLeaf(Canvas canvas, Node node, Paint paint, float alpha, double strokeWidth,
@@ -504,26 +689,28 @@ public final class SmilSvg {
                            Gradient gradient, Gradient strokeGradient) {
         boolean tinted = tint != 0;
         Path geometry = node.geometry;
-        if (fill != 0 || gradient != null) {
+        float fillAlpha = alpha * node.fillOpacity;
+        if (hasPaint(fill, gradient, fillAlpha)) {
             // 染色模式（tint != 0）下渐变也一并丢掉：要的是「整枚图标跟主题色走」。
-            Shader shader = tinted ? null : shaderOf(gradient, geometry, alpha);
+            Shader shader = tinted ? null : shaderOf(gradient, geometry, fillAlpha);
             paint.setMode(PaintMode.FILL);
             paint.setShader(shader);
             paint.setColor(shader != null ? 0xFFFFFFFF
-                    : withAlpha(tinted ? tint : fill, alpha));
+                    : withAlpha(tinted ? tint : fill, fillAlpha));
             canvas.drawPath(geometry, paint);
             if (shader != null) {
                 shader.close();
             }
         }
-        if ((stroke != 0 || strokeGradient != null) && strokeWidth > 0) {
+        float strokeAlpha = alpha * node.strokeOpacity;
+        if (strokeWidth > 0 && hasPaint(stroke, strokeGradient, strokeAlpha)) {
             // 描边也要能挂渐变。原来这里写死 setShader(null)，于是 stroke="url(#…)"
             // 的素材整条笔画都不出现——彩虹 hello 正是这一类。
-            Shader shader = tinted ? null : shaderOf(strokeGradient, geometry, alpha);
+            Shader shader = tinted ? null : shaderOf(strokeGradient, geometry, strokeAlpha);
             paint.setMode(PaintMode.STROKE);
             paint.setShader(shader);
             paint.setColor(shader != null ? 0xFFFFFFFF
-                    : withAlpha(tinted ? tint : stroke, alpha));
+                    : withAlpha(tinted ? tint : stroke, strokeAlpha));
             paint.setStrokeWidth((float) strokeWidth);
             paint.setStrokeCap(node.lineCap);
             paint.setStrokeJoin(node.lineJoin);
@@ -536,6 +723,7 @@ public final class SmilSvg {
             canvas.drawPath(geometry, paint);
             paint.setPathEffect(null);
             paint.setShader(null);
+            if (shader != null) shader.close();
         }
     }
 
@@ -571,10 +759,29 @@ public final class SmilSvg {
         }
     }
 
-    /** 渐变只在<b>填充</b>上用；坐标写在该元素自己的用户空间里，所以跟着画布走就行。 */
+    /** Paint server coordinates are local to the geometry being drawn. */
     private Shader shaderOf(Gradient gradient, Path geometry, float alpha) {
         if (gradient == null) {
             return null;
+        }
+        if (gradient.colors.length == 1 || gradient.radial && gradient.radius == 0) {
+            return Shader.makeColor(multiplyAlpha(gradient.colors[gradient.colors.length - 1], alpha));
+        }
+        // Opacity applies to each stop before Skia interpolates.
+        int[] colors = new int[gradient.colors.length];
+        for (int i = 0; i < colors.length; i++) {
+            colors[i] = multiplyAlpha(gradient.colors[i], alpha);
+        }
+        var style = GradientStyle.DEFAULT.withTileMode(FilterTileMode.CLAMP);
+        if (gradient.radial) {
+            if (!gradient.userSpace) {
+                Rect bounds = geometry.getBounds();
+                if (bounds.getWidth() <= 0 || bounds.getHeight() <= 0) return null;
+                var local = Matrix33.makeTranslate(bounds.getLeft(), bounds.getTop())
+                        .makeConcat(Matrix33.makeScale(bounds.getWidth(), bounds.getHeight()));
+                style = style.withLocalMatrix(local);
+            }
+            return Shader.makeRadialGradient(gradient.x0, gradient.y0, gradient.radius, colors, gradient.stops, style);
         }
         float x0 = gradient.x0;
         float y0 = gradient.y0;
@@ -592,13 +799,7 @@ public final class SmilSvg {
         if (x0 == x1 && y0 == y1) {
             return null;   // 零长度渐变：Skia 会直接不出图，交给纯色。
         }
-        // 组不透明度乘进每一档的颜色里 —— 设了 shader 之后 Paint.color 是不参与调色的。
-        int[] colors = new int[gradient.colors.length];
-        for (int i = 0; i < colors.length; i++) {
-            colors[i] = multiplyAlpha(gradient.colors[i], alpha);
-        }
-        return Shader.makeLinearGradient(x0, y0, x1, y1, colors, gradient.stops,
-                GradientStyle.DEFAULT.withTileMode(FilterTileMode.CLAMP));
+        return Shader.makeLinearGradient(x0, y0, x1, y1, colors, gradient.stops, style);
     }
 
     private void applyDash(Paint paint, String dashArray, String dashOffset, float unit) {
@@ -674,28 +875,24 @@ public final class SmilSvg {
     // 建树
     // ==================================================================
 
-    /** 往资源表里收 clipPath 与线性渐变；defs 里其余的东西照规范不画。 */
-    private void harvest(Element defs) {
-        for (Element child : defs.children) {
-            String tag = child.localTag();
+    /** Collect definitions before resolving any references in the scene tree. */
+    private void harvest(Element element) {
+        for (Element child : element.children) {
             String id = child.attr("id");
-            if (id == null) {
-                continue;
-            }
-            if ("clipPath".equals(tag)) {
+            String tag = child.localTag();
+            if (id != null && "clipPath".equals(tag) && !clips.containsKey(id)) {
                 Path path = buildGroupGeometry(child);
                 if (path != null) {
                     clips.put(id, path);
                 }
-            } else if ("linearGradient".equals(tag)) {
+            } else if (id != null && ("linearGradient".equals(tag) || "radialGradient".equals(tag))
+                    && !gradients.containsKey(id)) {
                 Gradient gradient = buildGradient(child);
                 if (gradient != null) {
                     gradients.put(id, gradient);
                 }
-            } else if ("g".equals(tag) || "symbol".equals(tag)) {
-                // 嵌套 defs 里还可能藏着 clipPath。
-                harvest(child);
             }
+            harvest(child);
         }
     }
 
@@ -715,21 +912,41 @@ public final class SmilSvg {
         }
         Gradient gradient = new Gradient();
         gradient.userSpace = "userSpaceOnUse".equals(element.attr("gradientUnits", "objectBoundingBox"));
-        gradient.x0 = (float) parseNumber(element.attr("x1", "0"), 0);
-        gradient.y0 = (float) parseNumber(element.attr("y1", "0"), 0);
-        gradient.x1 = (float) parseNumber(element.attr("x2", "100%"), 0);
-        gradient.y1 = (float) parseNumber(element.attr("y2", "0"), 0);
-        if (gradient.x1 == 0 && gradient.y1 == 0 && stops.size() > 1) {
-            gradient.x1 = 1;   // 没写 x2 的按 SVG 默认 100% 处理（objectBoundingBox 下就是 1）。
+        gradient.radial = "radialGradient".equals(element.localTag());
+        if (gradient.radial) {
+            double width = gradient.userSpace ? viewBoxW : 1;
+            double height = gradient.userSpace ? viewBoxH : 1;
+            gradient.x0 = radialLength(element.attr("cx", "50%"), width);
+            gradient.y0 = radialLength(element.attr("cy", "50%"), height);
+            gradient.radius = radialLength(element.attr("r", "50%"), Math.hypot(width, height) / Math.sqrt(2));
+            if (gradient.radius < 0) return null;
+        } else {
+            gradient.x0 = (float) parseNumber(element.attr("x1", "0"), 0);
+            gradient.y0 = (float) parseNumber(element.attr("y1", "0"), 0);
+            gradient.x1 = (float) parseNumber(element.attr("x2", "100%"), 0);
+            gradient.y1 = (float) parseNumber(element.attr("y2", "0"), 0);
+            if (gradient.x1 == 0 && gradient.y1 == 0 && stops.size() > 1) {
+                gradient.x1 = 1;   // 没写 x2 的按 SVG 默认 100% 处理（objectBoundingBox 下就是 1）。
+            }
         }
         gradient.colors = new int[stops.size()];
         gradient.stops = new float[stops.size()];
+        float previousOffset = 0;
         for (int i = 0; i < stops.size(); i++) {
             Stop stop = stops.get(i);
-            gradient.stops[i] = (float) clamp01(stop.offset);
+            if (!Double.isNaN(stop.offset)) previousOffset = Math.max(previousOffset, (float) clamp01(stop.offset));
+            gradient.stops[i] = previousOffset;
             gradient.colors[i] = stop.color;
+            gradient.maxAlpha = Math.max(gradient.maxAlpha, stop.color >>> 24);
         }
+        if (gradient.radial && gradient.radius == 0) gradient.maxAlpha = gradient.colors[gradient.colors.length - 1] >>> 24;
         return gradient;
+    }
+
+    private static float radialLength(String value, double extent) {
+        double length = parseNumber(value, Double.NaN);
+        if (value.trim().endsWith("%")) length *= extent;
+        return Float.isFinite((float) length) ? (float) length : (float) (extent * .5);
     }
 
     private static double parseOffset(String value) {
@@ -767,10 +984,15 @@ public final class SmilSvg {
 
     private Node build(Element element, State parent) {
         String tag = element.localTag();
-        if ("animate".equals(tag) || "animateTransform".equals(tag) || "animateMotion".equals(tag)) {
+        if (isAnimation(tag) || !SUPPORTED.contains(tag) || "title".equals(tag) || "desc".equals(tag)
+                || "defs".equals(tag) || "clipPath".equals(tag) || "linearGradient".equals(tag) || "radialGradient".equals(tag)
+                || "stop".equals(tag)) {
             return null;
         }
         Node node = new Node();
+        node.id = element.attr("id", "");
+        node.opacityBinding = element.attr("uge:bind-opacity");
+        node.pointerEvents = !"none".equals(element.attr("pointer-events"));
         State state = parent.inherit(element);
         node.opacity = parseNumber(element.attr("opacity", "1"), 1);
         node.inline = !"none".equals(element.attr("display", "inline"));
@@ -786,6 +1008,8 @@ public final class SmilSvg {
         node.fillGradient = gradientId == null ? null : gradients.get(gradientId);
         node.fill = node.fillGradient != null ? 0 : state.fill;
         node.stroke = state.stroke;
+        node.fillOpacity = state.fillOpacity;
+        node.strokeOpacity = state.strokeOpacity;
         // 描边渐变与填充渐变同一套判据：看原文是不是 url(#…)，因为 parseColor 会把引用读成 0。
         String strokeRef = referenceId(state.strokeRaw);
         node.strokeGradient = strokeRef == null ? null : gradients.get(strokeRef);
@@ -811,8 +1035,7 @@ public final class SmilSvg {
 
         for (Element child : element.children) {
             String childTag = child.localTag();
-            if ("animate".equals(childTag) || "animateTransform".equals(childTag)
-                    || "animateMotion".equals(childTag)) {
+            if (isAnimation(childTag)) {
                 Channel channel = Channel.of(childTag, child.attributes);
                 if (channel != null) {
                     node.channels.add(channel);
@@ -838,7 +1061,25 @@ public final class SmilSvg {
                     return null;
                 }
                 Path path = Path.makeFromSVGString(d);
-                return path == null || path.isEmpty() ? null : path;
+                if (path == null || !path.isEmpty()) return path;
+                path.close();
+                return null;
+            }
+            if ("line".equals(tag)) {
+                float x1 = (float) parseNumber(element.attr("x1"), 0);
+                float y1 = (float) parseNumber(element.attr("y1"), 0);
+                float x2 = (float) parseNumber(element.attr("x2"), 0);
+                float y2 = (float) parseNumber(element.attr("y2"), 0);
+                return Path.makePolygon(new Point[]{new Point(x1, y1), new Point(x2, y2)}, false);
+            }
+            if ("polyline".equals(tag) || "polygon".equals(tag)) {
+                var position = parseFloats(element.attr("points", ""));
+                if (position.length < 4 || position.length % 2 != 0) return null;
+                var points = new Point[position.length / 2];
+                for (int i = 0; i < points.length; i++) {
+                    points[i] = new Point((float) position[2 * i], (float) position[2 * i + 1]);
+                }
+                return Path.makePolygon(points, "polygon".equals(tag));
             }
             if ("rect".equals(tag)) {
                 double x = parseNumber(element.attr("x", "0"), 0);
@@ -1261,6 +1502,9 @@ public final class SmilSvg {
 
     /** 一层节点：静态几何 + 它自己那几个动画通道。 */
     private static final class Node {
+        String id;
+        String opacityBinding;
+        boolean pointerEvents;
         Path geometry;
         Path clip;
         Gradient fillGradient;
@@ -1268,6 +1512,8 @@ public final class SmilSvg {
         Gradient strokeGradient;
         int fill;
         int stroke;
+        float fillOpacity;
+        float strokeOpacity;
         double strokeWidth;
         PaintStrokeCap lineCap = PaintStrokeCap.BUTT;
         PaintStrokeJoin lineJoin = PaintStrokeJoin.MITER;
@@ -1302,6 +1548,14 @@ public final class SmilSvg {
         final List<Channel> channels = new ArrayList<>();
         /** 这一枝上最晚结束的动画，用来定整份素材的时长。 */
         double lastEnd;
+
+        boolean animated() { return !channels.isEmpty() || children.stream().anyMatch(Node::animated); }
+
+        void close() {
+            if (geometry != null) geometry.close();
+            for (var channel : channels) if (channel.measure != null) channel.measure.close();
+            children.forEach(Node::close);
+        }
     }
 
     /**  presentation 属性的继承值。 */
@@ -1320,6 +1574,8 @@ public final class SmilSvg {
          * 作者那份 hello.svg 的彩虹就是挂在 stroke 上的。
          */
         String strokeRaw;
+        float fillOpacity = 1f;
+        float strokeOpacity = 1f;
         double strokeWidth = 1;
         PaintStrokeCap lineCap = PaintStrokeCap.BUTT;
         PaintStrokeJoin lineJoin = PaintStrokeJoin.MITER;
@@ -1333,6 +1589,8 @@ public final class SmilSvg {
             next.fillRaw = fillRaw;
             next.stroke = stroke;
             next.strokeRaw = strokeRaw;
+            next.fillOpacity = fillOpacity;
+            next.strokeOpacity = strokeOpacity;
             next.strokeWidth = strokeWidth;
             next.lineCap = lineCap;
             next.lineJoin = lineJoin;
@@ -1347,6 +1605,14 @@ public final class SmilSvg {
             if ((value = element.attr("stroke")) != null) {
                 next.stroke = parseColor(value);
                 next.strokeRaw = value;
+            }
+            if ((value = element.attr("fill-opacity")) != null) {
+                double amount = parseNumber(value, fillOpacity);
+                if (Double.isFinite(amount)) next.fillOpacity = (float) clamp01(amount);
+            }
+            if ((value = element.attr("stroke-opacity")) != null) {
+                double amount = parseNumber(value, strokeOpacity);
+                if (Double.isFinite(amount)) next.strokeOpacity = (float) clamp01(amount);
             }
             if ((value = element.attr("stroke-width")) != null) {
                 next.strokeWidth = parseNumber(value, strokeWidth);
@@ -1394,9 +1660,12 @@ public final class SmilSvg {
 
     private static final class Gradient {
         boolean userSpace;
+        boolean radial;
         float x0, y0, x1, y1;
+        float radius;
         int[] colors;
         float[] stops;
+        int maxAlpha;
     }
 
     private static final class Stop {
@@ -1423,7 +1692,7 @@ public final class SmilSvg {
         int target;
         double begin;
         double dur = 1;
-        boolean indefinite = true;
+        double repeatCount = 1;
         /**
          * {@code fill="freeze"}：一次性动画走完之后停在末帧。
          *
@@ -1461,11 +1730,14 @@ public final class SmilSvg {
             channel.begin = parseTime(attributes.get("begin"), 0);
             channel.dur = parseTime(attributes.get("dur"), 0);
             String repeat = attributes.get("repeatCount");
-            // 规范里「没写 repeatCount」＝只演一遍，不是无限循环。以前缺省当成 indefinite，
-            // 于是任何一张没写 repeatCount 的一次性动画会被永远重播——本仓这六张素材都显式
-            // 写了 indefinite，所以改默认值对它们没有影响，只是不再把一次性动画播成循环。
-            channel.indefinite = repeat != null
-                    && ("indefinite".equals(repeat.trim()) || parseNumber(repeat, 1) > 1_000_000);
+            if (repeat != null) {
+                String count = repeat.trim();
+                if ("indefinite".equals(count)) channel.repeatCount = Double.POSITIVE_INFINITY;
+                else {
+                    double iterations = parseNumber(count, 1);
+                    if (iterations > 0 && Double.isFinite(iterations)) channel.repeatCount = iterations;
+                }
+            }
             channel.freeze = "freeze".equals(attributes.get("fill"));
             String calcMode = attributes.get("calcMode");
             channel.discrete = "discrete".equals(calcMode);
@@ -1475,10 +1747,15 @@ public final class SmilSvg {
             if (values == null || values.isEmpty()) {
                 // animateMotion 不写 values，进度全在 keyPoints 上（也是分号隔开的），
                 // 按 SMIL 的读法把它当关键帧序列就行。
-                values = "animateMotion".equals(tag) ? attributes.get("keyPoints") : null;
-                if (values == null || values.isEmpty()) {
-                    return null;   // from/to 那种写法这批素材里没有，不猜。
-                }
+                var from = attributes.get("from");
+                var to = attributes.get("to");
+                if ("animateMotion".equals(tag)) values = attributes.getOrDefault("keyPoints", "0;1");
+                else if ("set".equals(tag) && to != null) {
+                    values = to;
+                    channel.discrete = true;
+                    channel.freeze = !"remove".equals(attributes.get("fill"));
+                } else if (from != null && to != null) values = from + ";" + to;
+                else return null;
             }
             String[] frames = values.split(";");
             List<String> kept = new ArrayList<>(frames.length);
@@ -1517,7 +1794,7 @@ public final class SmilSvg {
                 }
             }
             if (channel.keyTimes == null) {
-                channel.keyTimes = uniformTimes(frameCount);
+                channel.keyTimes = uniformTimes(frameCount, channel.discrete || channel.keys == null);
             }
             String splineText = attributes.get("keySplines");
             if (channel.spline && splineText != null) {
@@ -1591,18 +1868,17 @@ public final class SmilSvg {
             }
         }
 
-        private static double[] uniformTimes(int count) {
+        private static double[] uniformTimes(int count, boolean discrete) {
             double[] times = new double[Math.max(count, 1)];
             for (int i = 0; i < times.length; i++) {
-                times[i] = count <= 1 ? 1 : i / (double) (count - 1);
+                times[i] = count <= 1 ? 0 : i / (double) (discrete ? count : count - 1);
             }
             return times;
         }
 
         double end() {
-            // 素材总时长取「最后一轮的末尾」：无限循环的按一轮算，这跟浏览器里时间轴的
-            // 重复周期一致，也是 SvgPlayback 拿去把相位换算成秒数的依据。
-            return begin + dur;
+            // 无限循环以单轮时长作为可预览区间，有限循环覆盖最后一轮的结束点。
+            return begin + dur * (Double.isFinite(repeatCount) ? repeatCount : 1);
         }
 
         /** 求 t 时刻的值，写进自己的 out/outString/color。t 早于 begin 返回 false（用基底值）。 */
@@ -1614,20 +1890,17 @@ public final class SmilSvg {
             if (dur <= 0) {
                 return pick(keys == null || keys.length == 0 ? 0 : keys.length - 1);
             }
-            double progress = local / dur;
-            if (indefinite) {
-                // 无限循环按规范是回卷：一轮结束回到该轮起点。这也是素材写
-                // repeatCount="indefinite" + fill="freeze" 时 freeze 不生效的原因——动画永不「结束」。
-                progress = progress - Math.floor(progress);
-            } else if (progress > 1) {
-                if (!freeze) {
-                    // fill="remove"（缺省）：演完就把值还给元素自己，不能赖在末帧上。
-                    return false;
-                }
-                progress = 1;   // fill="freeze"：停在末帧。
+            double progress;
+            if (local >= dur * repeatCount) {
+                if (!freeze) return false;
+                double partial = repeatCount % 1;
+                progress = partial == 0 ? 1 : partial;
+            } else {
+                double iteration = local / dur;
+                progress = iteration - Math.floor(iteration);
             }
             int index = segmentFor(progress);
-            if (discrete || strings != null && keys == null) {
+            if (discrete || keys == null || index + 1 >= keyCount()) {
                 return pick(index);
             }
             double from = keyTimes[index];
@@ -1637,9 +1910,6 @@ public final class SmilSvg {
             if (spline && index * 4 + 3 < splines.length) {
                 u = cubic(splines[index * 4], splines[index * 4 + 1],
                         splines[index * 4 + 2], splines[index * 4 + 3], u);
-            }
-            if (keys == null || index + 1 >= keys.length) {
-                return pick(index);
             }
             double[] a = keys[index];
             double[] b = keys[index + 1];
@@ -1688,7 +1958,7 @@ public final class SmilSvg {
                     index = i;
                 }
             }
-            return Math.max(0, Math.min(index, keyCount() - 2 < 0 ? 0 : keyCount() - 2));
+            return Math.min(index, keyCount() - 1);
         }
 
         private static String format(double[] values, int count) {
