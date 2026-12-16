@@ -1,10 +1,24 @@
 <!-- Author: dishanhai -->
 # 待辦
 
+## 开发流程上线验收
+
+- [ ] 核对 NeoForge 1.21.1 的字体打包规则与 `MpTypographyTest`、`MusicTypographyTest`。完整构建已通过测试编译，5 项字体断言仍因 NeoForge 资源含字体文件或 TTF 定义而失败。
+- [ ] 排查 NeoForge 26.1.2 的 5 项回归失败。`LocalFontPackTest` 的 3 项用例无法读取模块资源目录里的 `sh_sans_ui.ttf`，另外两项分别来自 `MuoniumFontBridgeTest` 和 `LyricGraphemeTimelineProbeTest`。
+
+- [ ] 将流程改动通过 PR 提交，在 GitHub 确认四平台构建、回归路径过滤及 `SHBUI platform build required` 的实际结果。检查出现后，将其设为 `main` 的必过检查并确认失败会阻止合并。见[开发与发版流程](docs/DEVELOPMENT_WORKFLOW.md)。
+
+## RNEC 原生执行核心验收
+
+- [ ] 运行六平台 CI，验证 Windows ARM64、Linux x86-64／ARM64、macOS x86-64／ARM64 的实际加载和运算，确认 Linux 动态依赖与 glibc 检查、ASan fuzz 和发布工作流结果。Windows ARM64 已通过 Rust 交叉类型检查，本地链接器缺该目标的 `msvcrt.lib`。
+- [ ] 在 Forge／NeoForge 的 ModLauncher 内使用分类包验证 JNI 加载，接入真实 GT 快照、UUK 布局和渲染入口。摘星者、Shader 与 Fabric 适配需对应项目入口和测试数据。
+- [ ] 按接入热点扩展 GT 稠密匹配在 ARM 等后端的 SIMD、SSE4.1／AVX／FMA 浮点内核、GPU 后端、Java 22+ FFM、大整数／高精度、SVG 路径和几何细分，并用同输入回归验证。
+- [ ] 在目标整合包对长时间运行、诊断开销和多上下文线程竞争做端到端压测，按实际数据确定分发阈值。
+
 ## UUK Rust 迁移验收
 
 - [ ] 更新旧版全流程 `KernelClientSmoke` 的显示设置步骤，将配置事务排入 `STATE_MUTATION`，再复验后半段的资源重载、进世界、HUD 与退出世界。Forge 1.20.1、NeoForge 1.21.1 的独立核心客户端夹具已通过输入、重挂载、GPU 裁剪、设置还原与引擎关闭检查。
-- [ ] 核对工作区 16 px 的 `mouse_double_click.png` 顶边。两套旧版平台的普通测试均在 `NetworkIconTest.assertTransparentBorder` 读到 alpha 9，预期为 0。
+- [x] 调整双击图标 SVG 顶部短划，重导 16 px 与 64 px 纹理。两种尺寸的边缘透明度均为 0。
 
 ## Skija 一键补库
 
